@@ -24,6 +24,18 @@ Open PowerShell in this directory and run:
 
 The script uses the existing `NVIDIA_API_KEY` environment variable without displaying or writing its value, starts a detached Python process, checks `/health`, and writes uniquely named logs under `logs\` for each process start. Existing logs are not overwritten. The app listens only on `127.0.0.1:7860`; open `http://127.0.0.1:7860/client/`.
 
+The app accepts only the local `127.0.0.1` and `localhost` Host values, binds
+to `127.0.0.1`, restricts CORS/WebSocket origins to those same local origins,
+and rejects non-loopback clients and cross-origin state changes. This is a
+local-browser CSRF/rebinding defense, not user authentication: other local
+processes remain able to call the API. `/health` reports process liveness;
+`provider_configured` only reports whether the environment variable exists and
+does not prove NVIDIA connectivity.
+
+The text chat endpoint returns effective HTTP error statuses (`503` when the
+provider is not configured and `502` for provider failures). Memory access is
+described in the [Memory Core README](../mission-008-memory/README.md).
+
 The custom AINEX NEXUS interface is maintained in [`../mission-007-ainex-ui/`](../mission-007-ainex-ui/). Build it with the commands in that directory's README before starting Pipecat; the already-running process does not hot-reload the added `/ainex/` route. Keep `/client/` available as the original Playground. Do not restart an active voice session.
 
 The verified package snapshot is in [`requirements-lock.txt`](requirements-lock.txt). It records the packages from the shared Mission 002 virtual environment on Python 3.13.14; it pins package versions but not wheel hashes. To recreate in an isolated copy of this directory, first ensure `python --version` reports Python 3.13, then run:
@@ -48,7 +60,7 @@ if (Test-Path -LiteralPath '.\.venv\Scripts\python.exe') {
 } else {
     $python = 'D:\AINEX_NEXUS\poc\mission-002-nemotron-voice\.venv\Scripts\python.exe'
 }
-& $python .\bot.py --host 127.0.0.1 --port 7860 --transport webrtc
+& $python .\bot.py --host 127.0.0.1 --port 7860 --transport webrtc --allowed-origins http://127.0.0.1:7860 http://localhost:7860
 ```
 
 Do not print the value of `NVIDIA_API_KEY`.

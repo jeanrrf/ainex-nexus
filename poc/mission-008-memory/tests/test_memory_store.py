@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -180,23 +182,254 @@ def test_search_by_category():
     _run_test("search_by_category", fn)
 
 
+def test_search_filters_and_fts_special_characters():
+    def fn(path):
+        store = SQLiteMemoryStore(db_path=path)
+        try:
+            store.create(
+                _make_memory(
+                    category="personal",
+                    scope="alice",
+                    state="approved",
+                    content='alpha OR beta with "quotes" and 50%_!',
+                )
+            )
+            store.create(
+                _make_memory(
+                    category="project",
+                    scope="alice",
+                    state="approved",
+                    content="alpha OR beta in project scope",
+                )
+            )
+            store.create(
+                _make_memory(
+                    category="personal",
+                    scope="alice",
+                    state="candidate",
+                    content="alpha OR beta awaiting approval",
+                )
+            )
+
+            results = store.search(
+                query="alpha OR beta",
+                category="personal",
+                state="approved",
+                scope="alice",
+            )
+            assert len(results) == 1
+            assert results[0].record.content.startswith("alpha OR beta")
+
+            for query in (
+                'alpha "quotes"',
+                "alpha NOT missing",
+                "NEAR(alpha beta)",
+                "50%_!",
+                "(",
+                '"',
+                "*",
+                "!!!",
+            ):
+                store.search(
+                    query=query,
+                    category="personal",
+                    state="approved",
+                    scope="alice",
+                )
+        finally:
+            store.close()
+
+    _run_test("search_filters_and_fts_special_characters", fn)
+
+
+def test_search_fallback_only_for_missing_fts_table():
+    def fn(path):
+        store = SQLiteMemoryStore(db_path=path)
+        try:
+            store.create(
+                _make_memory(
+                    category="personal",
+                    scope="alice",
+                    content="literal 100% match",
+                )
+            )
+            with store._lock:
+                conn = store._require_conn()
+                conn.execute("DROP TABLE memories_fts")
+                conn.commit()
+
+            results = store.search(
+                query="100%",
+                category="personal",
+                state="approved",
+                scope="alice",
+            )
+            assert len(results) == 1
+            assert results[0].score is None
+
+            with store._lock:
+                conn = store._require_conn()
+                conn.execute("DROP TABLE memories")
+                conn.commit()
+            try:
+                store.search(query="structural failure")
+                raise AssertionError("structural SQLite errors must not be hidden")
+            except sqlite3.OperationalError:
+                pass
+        finally:
+            store.close()
+
+    _run_test("search_fallback_only_for_missing_fts_table", fn)
+
+
+def test_concurrent_operations_share_the_connection_safely():
+    def fn(path):
+        store = SQLiteMemoryStore(db_path=path)
+        try:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                records = list(
+                    executor.map(
+                        lambda index: store.create(
+                            _make_memory(content=f"parallel memory {index}")
+                        ),
+                        range(48),
+                    )
+                )
+
+            assert len({record.id for record in records}) == 48
+            assert len(store.list(limit=50)) == 48
+            assert all(store.get(record.id) is not None for record in records)
+        finally:
+            store.close()
+
+    _run_test("concurrent_operations_share_the_connection_safely", fn)
+
+
 def test_backup_and_restore():
     def fn(path):
         store = SQLiteMemoryStore(db_path=path)
         record = store.create(_make_memory(content="para backup"))
         backup_path = _tmp_db()
-        store.backup(backup_path)
-        store.close()
-
-        store2 = SQLiteMemoryStore(db_path=path)
-        store2.restore(backup_path)
-        fetched = store2.get(record.id)
-        assert fetched is not None
-        assert fetched.content == "para backup"
-        store2.close()
-        os.unlink(backup_path)
+        try:
+            store.backup(backup_path)
+            store.create(_make_memory(content="não deve permanecer após restore"))
+            store.restore(backup_path)
+            fetched = store.get(record.id)
+            assert fetched is not None
+            assert fetched.content == "para backup"
+            assert len(store.list()) == 1
+            assert store._require_conn().execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0] == "ok"
+        finally:
+            store.close()
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.unlink(backup_path + suffix)
+                except FileNotFoundError:
+                    pass
 
     _run_test("backup_and_restore", fn)
+
+
+def test_failed_restore_preserves_the_open_database():
+    def fn(path):
+        store = SQLiteMemoryStore(db_path=path)
+        invalid_backup = _tmp_db()
+        try:
+            record = store.create(_make_memory(content="estado anterior preservado"))
+            Path(invalid_backup).write_bytes(b"not a SQLite database")
+            try:
+                store.restore(invalid_backup)
+                raise AssertionError("invalid backup should not be restored")
+            except sqlite3.DatabaseError:
+                pass
+
+            fetched = store.get(record.id)
+            assert fetched is not None
+            assert fetched.content == "estado anterior preservado"
+            assert store._require_conn().execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0] == "ok"
+        finally:
+            store.close()
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.unlink(invalid_backup + suffix)
+                except FileNotFoundError:
+                    pass
+
+    _run_test("failed_restore_preserves_the_open_database", fn)
+
+
+def test_restore_migration_failure_rolls_back_the_previous_database():
+    def fn(path):
+        store = SQLiteMemoryStore(db_path=path)
+        incompatible_backup = _tmp_db()
+        try:
+            record = store.create(_make_memory(content="sobrevive à reversão"))
+            invalid = sqlite3.connect(incompatible_backup)
+            try:
+                invalid.executescript(
+                    """
+                    CREATE TABLE memories (
+                        id TEXT, category TEXT, scope TEXT, content TEXT,
+                        source TEXT, confidence REAL, relevance REAL, state TEXT,
+                        created_at TEXT, updated_at TEXT
+                    );
+                    CREATE TABLE schema_migrations (unexpected_column INTEGER);
+                    """
+                )
+                invalid.commit()
+                assert invalid.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            finally:
+                invalid.close()
+
+            try:
+                store.restore(incompatible_backup)
+                raise AssertionError("incompatible migration metadata must fail")
+            except sqlite3.OperationalError:
+                pass
+
+            fetched = store.get(record.id)
+            assert fetched is not None
+            assert fetched.content == "sobrevive à reversão"
+            assert store._require_conn().execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0] == "ok"
+        finally:
+            store.close()
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.unlink(incompatible_backup + suffix)
+                except FileNotFoundError:
+                    pass
+
+    _run_test("restore_migration_failure_rolls_back_the_previous_database", fn)
+
+
+def test_backup_failure_keeps_the_live_connection_open():
+    def fn(path):
+        store = SQLiteMemoryStore(db_path=path)
+        destination_directory = Path(_tmp_db())
+        destination_directory.unlink()
+        destination_directory.mkdir()
+        try:
+            record = store.create(_make_memory(content="backup falho sem dano"))
+            try:
+                store.backup(str(destination_directory))
+                raise AssertionError("directory destination must fail")
+            except (OSError, sqlite3.Error):
+                pass
+
+            fetched = store.get(record.id)
+            assert fetched is not None
+            assert fetched.content == "backup falho sem dano"
+        finally:
+            store.close()
+            destination_directory.rmdir()
+
+    _run_test("backup_failure_keeps_the_live_connection_open", fn)
 
 
 def test_validation_rejects_invalid_state():
@@ -223,6 +456,12 @@ if __name__ == "__main__":
     test_delete()
     test_search_textual()
     test_search_by_category()
+    test_search_filters_and_fts_special_characters()
+    test_search_fallback_only_for_missing_fts_table()
+    test_concurrent_operations_share_the_connection_safely()
     test_backup_and_restore()
+    test_failed_restore_preserves_the_open_database()
+    test_restore_migration_failure_rolls_back_the_previous_database()
+    test_backup_failure_keeps_the_live_connection_open()
     test_validation_rejects_invalid_state()
     print("All memory_store tests passed.")

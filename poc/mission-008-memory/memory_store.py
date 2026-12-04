@@ -6,12 +6,13 @@ Schema migrations are versioned and idempotent.
 
 from __future__ import annotations
 
-import shutil
+import os
 import sqlite3
+import tempfile
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import List
+from typing import Callable, List, TypeVar
 
 from memory_adapter import (
     MemoryAdapter,
@@ -22,6 +23,7 @@ from memory_adapter import (
 )
 
 _UTC = UTC
+_T = TypeVar("_T")
 
 
 def _now_iso() -> str:
@@ -55,8 +57,8 @@ def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
 class SQLiteMemoryStore(MemoryAdapter):
     """SQLite implementation of the MemoryAdapter.
 
-    The database file is created at `db_path`. All writes run inside
-    transactions; reads use a separate connection when possible.
+    The database file is created at `db_path`. A single shared connection is
+    serialized by a re-entrant lock for reads, writes, migrations, and backups.
     """
 
     MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
@@ -65,7 +67,7 @@ class SQLiteMemoryStore(MemoryAdapter):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn: sqlite3.Connection | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._connect()
         self.migrate()
 
@@ -76,54 +78,58 @@ class SQLiteMemoryStore(MemoryAdapter):
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute("PRAGMA synchronous=NORMAL")
 
-    def _locked(self, fn):
+    def _locked(self, fn: Callable[[], _T]) -> _T:
         """Execute `fn` under the store lock to serialize access to the shared connection."""
         with self._lock:
             return fn()
 
-    def _executescript(self, script: str) -> None:
-        assert self._conn is not None
-        self._conn.executescript(script)
-        self._conn.commit()
+    def _require_conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise RuntimeError("SQLiteMemoryStore is closed")
+        return self._conn
 
     def migrate(self) -> None:
         """Run pending schema migrations in version order."""
-        # Ensure the migrations tracking table exists before querying it.
-        assert self._conn is not None
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS schema_migrations (
+        self._locked(self._migrate_unlocked)
+
+    def _migrate_unlocked(self) -> None:
+        conn = self._require_conn()
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
                 applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-            )
-            """
+            )"""
         )
-        self._conn.commit()
+        conn.commit()
 
         migration_files = sorted(self.MIGRATIONS_DIR.glob("*.sql"))
         for migration_file in migration_files:
             version = int(migration_file.stem.split("_")[0])
-            applied = self._is_migration_applied(version)
-            if applied:
+            if self._is_migration_applied(version):
                 continue
             script = migration_file.read_text(encoding="utf-8")
-            self._executescript(script)
-            self._conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
-                (version,),
-            )
-            self._conn.commit()
+            try:
+                conn.executescript(
+                    "BEGIN IMMEDIATE;\n"
+                    f"{script}\n"
+                    "INSERT OR IGNORE INTO schema_migrations (version) "
+                    f"VALUES ({version});\n"
+                    "COMMIT;"
+                )
+            except sqlite3.Error:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
 
     def _is_migration_applied(self, version: int) -> bool:
-        assert self._conn is not None
-        cur = self._conn.execute(
+        cur = self._require_conn().execute(
             "SELECT 1 FROM schema_migrations WHERE version = ?", (version,)
         )
         return cur.fetchone() is not None
 
     def create(self, memory: MemoryCreateInput) -> MemoryRecord:
         """Create a new memory record."""
-        return self._locked(self._create_unlocked(memory))
+        return self._locked(lambda: self._create_unlocked(memory))
 
     def _create_unlocked(self, memory: MemoryCreateInput) -> MemoryRecord:
         MemoryAdapter.validate_category(memory.category)
@@ -136,9 +142,9 @@ class SQLiteMemoryStore(MemoryAdapter):
         memory_id = str(uuid.uuid4())
         now = _now_iso()
 
-        assert self._conn is not None
-        with self._conn:
-            self._conn.execute(
+        conn = self._require_conn()
+        with conn:
+            conn.execute(
                 """
                 INSERT INTO memories
                     (id, category, scope, content, source, confidence, relevance, state, created_at, updated_at)
@@ -158,7 +164,7 @@ class SQLiteMemoryStore(MemoryAdapter):
                 ),
             )
 
-        record = self.get(memory_id)
+        record = self._get_unlocked(memory_id)
         if record is None:
             raise RuntimeError(f"Memory {memory_id} not found after creation")
         return record
@@ -168,8 +174,9 @@ class SQLiteMemoryStore(MemoryAdapter):
         return self._locked(self._get_unlocked(memory_id))
 
     def _get_unlocked(self, memory_id: str) -> MemoryRecord | None:
-        assert self._conn is not None
-        cur = self._conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,))
+        cur = self._require_conn().execute(
+            "SELECT * FROM memories WHERE id = ?", (memory_id,)
+        )
         row = cur.fetchone()
         return _row_to_record(row) if row else None
 
@@ -198,7 +205,6 @@ class SQLiteMemoryStore(MemoryAdapter):
         limit: int = 100,
         offset: int = 0,
     ) -> List[MemoryRecord]:
-        assert self._conn is not None
         conditions: list[str] = []
         params: list = []
 
@@ -227,7 +233,7 @@ class SQLiteMemoryStore(MemoryAdapter):
             LIMIT ? OFFSET ?
         """
         params.extend([limit, offset])
-        cur = self._conn.execute(sql, params)
+        cur = self._require_conn().execute(sql, params)
         return [_row_to_record(row) for row in cur.fetchall()]
 
     def search(
@@ -241,7 +247,8 @@ class SQLiteMemoryStore(MemoryAdapter):
     ) -> List[MemorySearchResult]:
         """Full-text search over memory content using SQLite FTS5.
 
-        Falls back to a LIKE-based search if FTS5 is unavailable.
+        Falls back to literal LIKE search only when FTS5 is unavailable or
+        rejects the safely quoted query syntax.
         """
         return self._locked(
             lambda: self._search_unlocked(
@@ -260,33 +267,36 @@ class SQLiteMemoryStore(MemoryAdapter):
     ) -> List[MemorySearchResult]:
         """Full-text search over memory content using SQLite FTS5.
 
-        Falls back to a LIKE-based search if FTS5 is unavailable.
+        Falls back only when FTS5 is unavailable or rejects quoted query syntax.
         """
-        assert self._conn is not None
+        if not query.strip():
+            return []
+
         conditions: list[str] = []
-        params: list = []
+        filter_params: list[str] = []
 
         if category is not None:
             MemoryAdapter.validate_category(category)
             conditions.append("m.category = ?")
-            params.append(category)
+            filter_params.append(category)
 
         if state is not None:
             MemoryAdapter.validate_state(state)
             conditions.append("m.state = ?")
-            params.append(state)
+            filter_params.append(state)
 
         if scope is not None:
             conditions.append("m.scope = ?")
-            params.append(scope)
+            filter_params.append(scope)
 
         where_clause = ""
         if conditions:
             where_clause = "WHERE " + " AND ".join(conditions)
 
-        # Try FTS5 first
+        conn = self._require_conn()
+        escaped_query = query.replace('"', '""')
+        fts_query = f'"{escaped_query}"'
         try:
-            fts_params = list(params)
             fts_sql = f"""
                 SELECT m.*, bm25(memories_fts) AS score
                 FROM memories_fts fts
@@ -296,35 +306,36 @@ class SQLiteMemoryStore(MemoryAdapter):
                 ORDER BY score
                 LIMIT ?
             """
-            fts_params.append(query)
-            fts_params.append(limit)
-            cur = self._conn.execute(fts_sql, fts_params)
+            cur = conn.execute(fts_sql, [fts_query, *filter_params, limit])
             rows = cur.fetchall()
             return [
                 MemorySearchResult(record=_row_to_record(row), score=row["score"])
                 for row in rows
             ]
-        except sqlite3.OperationalError:
-            # FTS5 not available; fallback to LIKE
-            like_pattern = f"%{query}%"
+        except sqlite3.OperationalError as exc:
+            if not _fts_fallback_error(exc):
+                raise
+
+            escaped_like_query = (
+                query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            )
+            like_pattern = f"%{escaped_like_query}%"
             if where_clause:
                 like_sql = f"""
                     SELECT * FROM memories m
                     {where_clause}
-                    AND m.content LIKE ?
+                    AND m.content LIKE ? ESCAPE '!'
                     ORDER BY m.updated_at DESC
                     LIMIT ?
                 """
             else:
                 like_sql = """
                     SELECT * FROM memories m
-                    WHERE m.content LIKE ?
+                    WHERE m.content LIKE ? ESCAPE '!'
                     ORDER BY m.updated_at DESC
                     LIMIT ?
                 """
-            params.append(like_pattern)
-            params.append(limit)
-            cur = self._conn.execute(like_sql, params)
+            cur = conn.execute(like_sql, [*filter_params, like_pattern, limit])
             rows = cur.fetchall()
             return [
                 MemorySearchResult(record=_row_to_record(row), score=None)
@@ -377,9 +388,9 @@ class SQLiteMemoryStore(MemoryAdapter):
         params.append(_now_iso())
         params.append(memory_id)
 
-        assert self._conn is not None
-        with self._conn:
-            self._conn.execute(
+        conn = self._require_conn()
+        with conn:
+            conn.execute(
                 f"UPDATE memories SET {', '.join(updates)} WHERE id = ?",
                 params,
             )
@@ -391,46 +402,138 @@ class SQLiteMemoryStore(MemoryAdapter):
         return self._locked(lambda: self._delete_unlocked(memory_id))
 
     def _delete_unlocked(self, memory_id: str) -> bool:
-        assert self._conn is not None
-        with self._conn:
-            cur = self._conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        conn = self._require_conn()
+        with conn:
+            cur = conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
             return cur.rowcount > 0
 
     def backup(self, destination_path: str) -> None:
         """Backup the database to a file using SQLite online backup API."""
-        return self._locked(lambda: self._backup_unlocked(destination_path))
+        self._locked(lambda: self._backup_unlocked(destination_path))
 
     def _backup_unlocked(self, destination_path: str) -> None:
-        dest = Path(destination_path)
+        dest = Path(destination_path).resolve()
+        if dest == self.db_path.resolve():
+            raise ValueError("Backup destination cannot be the active database")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        assert self._conn is not None
-        dest_conn = sqlite3.connect(str(dest))
+        conn = self._require_conn()
+        file_descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent
+        )
+        os.close(file_descriptor)
+        temporary_path = Path(temporary_name)
         try:
-            self._conn.backup(dest_conn)
+            dest_conn = sqlite3.connect(str(temporary_path))
+            try:
+                conn.backup(dest_conn)
+                integrity = dest_conn.execute("PRAGMA integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise sqlite3.DatabaseError(
+                        f"Backup integrity check failed: {integrity}"
+                    )
+            finally:
+                dest_conn.close()
+            os.replace(temporary_path, dest)
         finally:
-            dest_conn.close()
+            for path in (
+                temporary_path,
+                Path(f"{temporary_path}-journal"),
+                Path(f"{temporary_path}-wal"),
+                Path(f"{temporary_path}-shm"),
+            ):
+                path.unlink(missing_ok=True)
 
     def restore(self, source_path: str) -> None:
         """Restore the database from a backup file."""
-        return self._locked(lambda: self._restore_unlocked(source_path))
+        self._locked(lambda: self._restore_unlocked(source_path))
 
     def _restore_unlocked(self, source_path: str) -> None:
-        src = Path(source_path)
-        if not src.exists():
-            raise FileNotFoundError(f"Backup file not found: {src}")
-        assert self._conn is not None
-        self._conn.close()
-        shutil.copy2(src, self.db_path)
-        # Copiar também arquivos WAL e SHM, se existirem, para preservar o estado transacional.
-        for suffix in ("-wal", "-shm"):
-            sidecar = src.with_suffix(src.suffix + suffix)
-            if sidecar.exists():
-                shutil.copy2(sidecar, self.db_path.with_suffix(self.db_path.suffix + suffix))
-        self._connect()
-        self.migrate()
+        src = Path(source_path).resolve(strict=True)
+        if src == self.db_path.resolve():
+            raise ValueError("Restore source cannot be the active database")
+
+        conn = self._require_conn()
+        source_conn = sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)
+        try:
+            integrity = source_conn.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise sqlite3.DatabaseError(
+                    f"Restore source integrity check failed: {integrity}"
+                )
+
+            tables = {
+                row[0]
+                for row in source_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            if "memories" not in tables:
+                raise sqlite3.DatabaseError("Restore source has no memories table")
+            columns = {
+                row[1]
+                for row in source_conn.execute("PRAGMA table_info(memories)")
+            }
+            required_columns = {
+                "id",
+                "category",
+                "scope",
+                "content",
+                "source",
+                "confidence",
+                "relevance",
+                "state",
+                "created_at",
+                "updated_at",
+            }
+            if not required_columns.issubset(columns):
+                raise sqlite3.DatabaseError("Restore source has an incompatible schema")
+
+            file_descriptor, rollback_name = tempfile.mkstemp(
+                prefix=f".{self.db_path.name}.rollback.",
+                suffix=".tmp",
+                dir=self.db_path.parent,
+            )
+            os.close(file_descriptor)
+            rollback_path = Path(rollback_name)
+            try:
+                rollback_conn = sqlite3.connect(str(rollback_path))
+                try:
+                    conn.backup(rollback_conn)
+                finally:
+                    rollback_conn.close()
+
+                try:
+                    source_conn.backup(conn)
+                    self._migrate_unlocked()
+                    integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+                    if integrity != "ok":
+                        raise sqlite3.DatabaseError(
+                            f"Restored database integrity check failed: {integrity}"
+                        )
+                except Exception:
+                    rollback_conn = sqlite3.connect(str(rollback_path))
+                    try:
+                        rollback_conn.backup(conn)
+                        self._migrate_unlocked()
+                    finally:
+                        rollback_conn.close()
+                    raise
+            finally:
+                for path in (
+                    rollback_path,
+                    Path(f"{rollback_path}-journal"),
+                    Path(f"{rollback_path}-wal"),
+                    Path(f"{rollback_path}-shm"),
+                ):
+                    path.unlink(missing_ok=True)
+        finally:
+            source_conn.close()
 
     def close(self) -> None:
         """Release any held resources."""
+        self._locked(self._close_unlocked)
+
+    def _close_unlocked(self) -> None:
         if self._conn is not None:
             self._conn.close()
             self._conn = None
@@ -440,3 +543,14 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
+
+
+def _fts_fallback_error(error: sqlite3.OperationalError) -> bool:
+    message = str(error).lower()
+    return (
+        "no such table: memories_fts" in message
+        or "no such module: fts5" in message
+        or message.startswith("fts5: syntax error")
+        or message.startswith("fts5: unterminated string")
+        or "fts5: phrase queries cannot contain" in message
+    )

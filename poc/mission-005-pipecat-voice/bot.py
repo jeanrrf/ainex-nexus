@@ -1,15 +1,20 @@
+import asyncio
 import base64
+import ipaddress
 import io
+import logging
 import os
 import sys
 import time
 import uuid
 import wave
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import riva.client
-import riva.client.proto.riva_audio_pb2 as raudio
+from fastapi import HTTPException
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
@@ -44,8 +49,17 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
+import riva.client
+import riva.client.proto.riva_audio_pb2 as raudio
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 AINEX_UI_DIST = Path(__file__).resolve().parents[1] / "mission-007-ainex-ui" / "dist"
+LOCAL_ALLOWED_ORIGINS = (
+    "http://127.0.0.1:7860",
+    "http://localhost:7860",
+)
 app.mount(
     "/ainex",
     StaticFiles(directory=AINEX_UI_DIST, html=True),
@@ -61,6 +75,66 @@ from memory_api import build_memory_context
 from memory_api import router as memory_router
 
 app.include_router(memory_router)
+
+logger = logging.getLogger("ainex.bot")
+
+# The local POC does not enable cross-origin access. Reject rebinding hosts and
+# browser-originated mutations from other sites even when the response is unreadable.
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=["127.0.0.1", "localhost"],
+)
+
+
+@app.middleware("http")
+async def reject_cross_origin_mutations(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    client_host = request.client.host if request.client else None
+    try:
+        client_address = ipaddress.ip_address(client_host or "")
+        is_loopback = client_address.is_loopback or bool(
+            client_address.ipv4_mapped and client_address.ipv4_mapped.is_loopback
+        )
+    except ValueError:
+        is_loopback = False
+    if not is_loopback:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "O serviço aceita apenas conexões locais."},
+        )
+
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("origin")
+        if origin:
+            try:
+                origin_url = urlsplit(origin)
+                request_url = request.url
+                origin_port = origin_url.port or (
+                    443 if origin_url.scheme == "https" else 80
+                )
+                request_port = request_url.port or (
+                    443 if request_url.scheme == "https" else 80
+                )
+                same_origin = (
+                    origin_url.scheme == request_url.scheme
+                    and (origin_url.hostname or "").casefold()
+                    == (request_url.hostname or "").casefold()
+                    and origin_port == request_port
+                    and origin_url.username is None
+                    and origin_url.password is None
+                    and origin_url.path in {"", "/"}
+                    and not origin_url.query
+                    and not origin_url.fragment
+                )
+            except ValueError:
+                same_origin = False
+            if not same_origin:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Mutação entre origens diferentes não permitida."},
+                )
+    return await call_next(request)
 
 NVIDIA_SPEECH_SERVER = "grpc.nvcf.nvidia.com:443"
 PARAKEET_FUNCTION_ID = "71203149-d3b7-4460-8231-1be2543a1fca"
@@ -94,8 +168,10 @@ class MemoryContextProcessor(FrameProcessor):
                     user_text = msg.get("content", "") or ""
                     break
 
-            memory_context = build_memory_context(
-                user_message=user_text, limit=self._limit
+            memory_context = await asyncio.to_thread(
+                build_memory_context,
+                user_message=user_text,
+                limit=self._limit,
             )
             messages = list(frame.context.get_messages())
             if memory_context:
@@ -243,6 +319,7 @@ async def health():
         "tts": "Magpie TTS Multilingual",
         "voice": MAGPIE_VOICE_ID,
         "transport": "WebRTC",
+        "provider_configured": bool(os.getenv("NVIDIA_API_KEY")),
     }
 
 
@@ -262,8 +339,8 @@ def _get_llm_client():
     return _llm_client
 
 
-async def _generate_tts_audio(text: str, api_key: str) -> str | None:
-    """Gera áudio TTS via NVIDIA Magpie (gRPC direto) e retorna base64 (WAV) ou None."""
+def _generate_tts_audio_sync(text: str, api_key: str) -> str | None:
+    """Gera áudio TTS via NVIDIA Magpie e retorna base64 (WAV) ou None."""
     try:
         auth = riva.client.Auth(
             None,
@@ -300,24 +377,36 @@ async def _generate_tts_audio(text: str, api_key: str) -> str | None:
             wf.writeframes(raw_audio)
         buf.seek(0)
         return base64.b64encode(buf.read()).decode("ascii")
-    except Exception as exc:  # noqa: BLE001 — fallback intencional: TTS indisponível não bloqueia o chat por texto
-        print(f"[chat/text] TTS indisponível: {exc}")
+    except Exception as exc:  # noqa: BLE001 — TTS opcional não deve bloquear a resposta textual
+        logger.warning("TTS NVIDIA indisponível (%s)", type(exc).__name__)
         return None
 
 
+async def _generate_tts_audio(text: str, api_key: str) -> str | None:
+    return await asyncio.to_thread(_generate_tts_audio_sync, text, api_key)
+
+
+class TextChatRequest(BaseModel):
+    text: str = Field(..., max_length=4000)
+
+
 @app.post("/chat/text")
-async def chat_text(payload: dict):
+async def chat_text(payload: TextChatRequest):
     """Endpoint de chat por texto: recebe uma mensagem, responde via LLM e (opcional) TTS."""
     api_key = os.getenv("NVIDIA_API_KEY")
     if not api_key:
-        return {"error": "NVIDIA_API_KEY indisponível"}, 500
+        raise HTTPException(
+            status_code=503, detail="O provedor NVIDIA não está configurado."
+        )
 
-    user_text = (payload or {}).get("text", "").strip()
+    user_text = payload.text.strip()
     if not user_text:
-        return {"error": "Texto vazio"}, 400
+        raise HTTPException(status_code=400, detail="O texto não pode estar vazio.")
 
     # Contexto de memória baseado na mensagem do usuário
-    memory_context = build_memory_context(user_message=user_text, limit=5)
+    memory_context = await asyncio.to_thread(
+        build_memory_context, user_message=user_text, limit=5
+    )
     system_content = (
         "Você é a AINEX NEXUS, uma assistente pessoal em uma prova de conceito. "
         "Converse naturalmente em português brasileiro, com respostas claras e "
@@ -340,9 +429,11 @@ async def chat_text(payload: dict):
             max_tokens=256,
         )
         reply_text = completion.choices[0].message.content or ""
-    except Exception as exc:  # noqa: BLE001 — erro no LLM não derruba o endpoint; retorna 500 com mensagem
-        print(f"[chat/text] Erro no LLM: {exc}")
-        return {"error": f"Falha ao gerar resposta: {exc}"}, 500
+    except Exception as exc:  # noqa: BLE001 — converte falhas do provedor em erro HTTP explícito
+        logger.warning("Falha no provedor de linguagem (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="Falha ao gerar resposta no provedor de linguagem."
+        ) from exc
 
     # Geração de áudio TTS (não bloqueante para o texto)
     audio_base64 = await _generate_tts_audio(reply_text, api_key)
@@ -488,4 +579,5 @@ async def bot(runner_args):
 if __name__ == "__main__":
     if not os.getenv("NVIDIA_API_KEY"):
         raise SystemExit("NVIDIA_API_KEY is unavailable; its value is not displayed.")
+    os.environ["PIPECAT_ALLOWED_ORIGINS"] = ",".join(LOCAL_ALLOWED_ORIGINS)
     main()

@@ -1,5 +1,0 @@
-Traceback (most recent call last):
-  File "D:\AINEX_Nexus\poc\mission-005-pipecat-voice\bot.py", line 14, in <module>
-    app.include_router(memory_router)
-    ^^^
-NameError: name 'app' is not defined

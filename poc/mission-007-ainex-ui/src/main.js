@@ -89,6 +89,8 @@ let assistantMessage = null;
 const userMessages = new Map();
 const messageSequence = { value: 0 };
 let activePanel = "conversation";
+let memoryRequestSequence = 0;
+let memorySearchDebounce = null;
 
 function renderState(state) {
   const [label, detail, railState, railDescription] = copyByState[state] ?? copyByState.error;
@@ -197,14 +199,19 @@ function clearError() {
 function updateMicSelect(mics) {
   const currentMic = session.getSelectedMic();
   const currentValue = currentMic?.deviceId ?? "";
-  const options = mics.map(mic => 
-    `<option value="${mic.deviceId}" ${mic.deviceId === currentValue ? "selected" : ""}>${mic.label || `Microfone ${mic.deviceId.slice(0, 8)}`}</option>`
-  ).join("");
-  elements.micSelect.innerHTML = options;
+  const options = mics.map((mic) => {
+    const option = document.createElement("option");
+    option.value = String(mic.deviceId ?? "");
+    option.textContent =
+      mic.label || `Microfone ${String(mic.deviceId ?? "").slice(0, 8)}`;
+    option.selected = mic.deviceId === currentValue;
+    return option;
+  });
+  elements.micSelect.replaceChildren(...options);
   // Re-query settings select at call time to avoid stale null reference
   const settingsMicSelect = document.getElementById("settings-mic-select");
   if (settingsMicSelect) {
-    settingsMicSelect.innerHTML = options;
+    settingsMicSelect.replaceChildren(...options.map((option) => option.cloneNode(true)));
     settingsMicSelect.disabled = mics.length === 0;
   }
 }
@@ -212,14 +219,21 @@ function updateMicSelect(mics) {
 function updateSpeakerSelect(speakers) {
   const currentSpeaker = session.getSelectedSpeaker();
   const currentValue = currentSpeaker?.deviceId ?? "";
-  const options = speakers.map(speaker => 
-    `<option value="${speaker.deviceId}" ${speaker.deviceId === currentValue ? "selected" : ""}>${speaker.label || `Alto-falante ${speaker.deviceId.slice(0, 8)}`}</option>`
-  ).join("");
-  elements.speakerSelect.innerHTML = options;
+  const options = speakers.map((speaker) => {
+    const option = document.createElement("option");
+    option.value = String(speaker.deviceId ?? "");
+    option.textContent =
+      speaker.label || `Alto-falante ${String(speaker.deviceId ?? "").slice(0, 8)}`;
+    option.selected = speaker.deviceId === currentValue;
+    return option;
+  });
+  elements.speakerSelect.replaceChildren(...options);
   // Re-query settings select at call time to avoid stale null reference
   const settingsSpeakerSelect = document.getElementById("settings-speaker-select");
   if (settingsSpeakerSelect) {
-    settingsSpeakerSelect.innerHTML = options;
+    settingsSpeakerSelect.replaceChildren(
+      ...options.map((option) => option.cloneNode(true)),
+    );
     settingsSpeakerSelect.disabled = speakers.length === 0;
   }
 }
@@ -229,7 +243,13 @@ function addMetric(key, value) {
   if (placeholder) placeholder.remove();
   const item = document.createElement("div");
   item.className = "metric-item";
-  item.innerHTML = `<span class="metric-key">${key}</span><span class="metric-value">${value}</span>`;
+  const metricKey = document.createElement("span");
+  metricKey.className = "metric-key";
+  metricKey.textContent = String(key);
+  const metricValue = document.createElement("span");
+  metricValue.className = "metric-value";
+  metricValue.textContent = String(value);
+  item.append(metricKey, metricValue);
   elements.metricsContent.append(item);
 }
 
@@ -243,7 +263,16 @@ function addEvent(event) {
   const item = document.createElement("div");
   item.className = "event-item";
   const time = new Date().toLocaleTimeString();
-  item.innerHTML = `<span class="event-time">[${time}]</span><span class="event-type">${event.type || "message"}</span><pre class="event-data">${JSON.stringify(event.data || event, null, 2)}</pre>`;
+  const timeElement = document.createElement("span");
+  timeElement.className = "event-time";
+  timeElement.textContent = `[${time}]`;
+  const typeElement = document.createElement("span");
+  typeElement.className = "event-type";
+  typeElement.textContent = String(event.type || "message");
+  const dataElement = document.createElement("pre");
+  dataElement.className = "event-data";
+  dataElement.textContent = JSON.stringify(event.data || event, null, 2) ?? "";
+  item.append(timeElement, typeElement, dataElement);
   elements.eventsContent.append(item);
   elements.eventsContent.scrollTop = elements.eventsContent.scrollHeight;
 }
@@ -254,8 +283,17 @@ function clearEvents() {
 
 // ── Memory panel ────────────────────────────────────────────────────────
 
+function showMemoryMessage(message, isError = false) {
+  const placeholder = document.createElement("div");
+  placeholder.className = "empty-placeholder";
+  placeholder.textContent = message;
+  if (isError) placeholder.style.color = "var(--danger)";
+  elements.memoryList.replaceChildren(placeholder);
+}
+
 async function loadMemories() {
   if (!elements.memoryList) return;
+  const requestId = ++memoryRequestSequence;
   try {
     const params = new URLSearchParams();
     if (memoryCurrentCategory !== "all") params.append("category", memoryCurrentCategory);
@@ -264,44 +302,90 @@ async function loadMemories() {
     const response = await fetch(`/memories?${params.toString()}`);
     if (!response.ok) throw new Error(`Falha ao carregar memórias: ${response.status}`);
     const memories = await response.json();
+    if (requestId !== memoryRequestSequence) return;
     renderMemories(memories);
   } catch (error) {
     console.warn("[memory] Failed to load memories:", error);
-    if (elements.memoryList) {
-      elements.memoryList.innerHTML = `<div class="empty-placeholder" style="color: var(--danger);">Não foi possível carregar as memórias.</div>`;
+    if (requestId === memoryRequestSequence) {
+      showMemoryMessage("Não foi possível carregar as memórias.", true);
     }
   }
 }
 
 function renderMemories(memories) {
   if (!elements.memoryList) return;
-  elements.memoryList.innerHTML = "";
+  const fragment = document.createDocumentFragment();
   if (!memories || memories.length === 0) {
-    elements.memoryList.innerHTML = `<div class="empty-placeholder">Nenhuma memória encontrada.</div>`;
+    showMemoryMessage("Nenhuma memória encontrada.");
     return;
   }
+  const stateLabels = {
+    approved: "aprovada",
+    candidate: "candidata",
+    deprecated: "obsoleta",
+    excluded: "excluída",
+  };
   for (const mem of memories) {
     const item = document.createElement("article");
     item.className = "memory-item";
-    const stateBadge = mem.state === "approved" ? "aprovada" : mem.state === "candidate" ? "candidata" : mem.state;
-    item.innerHTML = `
-      <div class="memory-item-header">
-        <span class="memory-category">${mem.category}</span>
-        <span class="memory-state state-${mem.state}">${stateBadge}</span>
-      </div>
-      <div class="memory-content">${escapeHtml(mem.content)}</div>
-      <div class="memory-item-meta">
-        <span class="memory-source">Origem: ${escapeHtml(mem.source)}</span>
-        <span class="memory-confidence">Confiança: ${(mem.confidence * 100).toFixed(0)}%</span>
-        <span class="memory-updated">${new Date(mem.updated_at).toLocaleDateString("pt-BR")}</span>
-      </div>
-      <div class="memory-item-actions">
-        <button class="memory-action edit" data-id="${mem.id}" title="Editar">Editar</button>
-        <button class="memory-action delete" data-id="${mem.id}" title="Excluir">Excluir</button>
-      </div>
-    `;
-    elements.memoryList.appendChild(item);
+    const header = document.createElement("div");
+    header.className = "memory-item-header";
+    const category = document.createElement("span");
+    category.className = "memory-category";
+    category.textContent = String(mem.category ?? "");
+    const state = String(mem.state ?? "");
+    const stateBadge = document.createElement("span");
+    stateBadge.classList.add("memory-state");
+    if (Object.hasOwn(stateLabels, state)) {
+      stateBadge.classList.add(`state-${state}`);
+    }
+    stateBadge.textContent = stateLabels[state] ?? "desconhecida";
+    header.append(category, stateBadge);
+
+    const content = document.createElement("div");
+    content.className = "memory-content";
+    content.textContent = String(mem.content ?? "");
+
+    const metadata = document.createElement("div");
+    metadata.className = "memory-item-meta";
+    const source = document.createElement("span");
+    source.className = "memory-source";
+    source.textContent = `Origem: ${String(mem.source ?? "")}`;
+    const confidence = document.createElement("span");
+    confidence.className = "memory-confidence";
+    const confidenceValue = Number(mem.confidence);
+    confidence.textContent = Number.isFinite(confidenceValue)
+      ? `Confiança: ${(confidenceValue * 100).toFixed(0)}%`
+      : "Confiança: indisponível";
+    const updated = document.createElement("span");
+    updated.className = "memory-updated";
+    const updatedDate = new Date(mem.updated_at);
+    updated.textContent = Number.isNaN(updatedDate.valueOf())
+      ? "Data indisponível"
+      : updatedDate.toLocaleDateString("pt-BR");
+    metadata.append(source, confidence, updated);
+
+    const actions = document.createElement("div");
+    actions.className = "memory-item-actions";
+    const id = String(mem.id ?? "");
+    const edit = document.createElement("button");
+    edit.className = "memory-action edit";
+    edit.dataset.id = id;
+    edit.title = "Editar";
+    edit.type = "button";
+    edit.textContent = "Editar";
+    const remove = document.createElement("button");
+    remove.className = "memory-action delete";
+    remove.dataset.id = id;
+    remove.title = "Excluir";
+    remove.type = "button";
+    remove.textContent = "Excluir";
+    actions.append(edit, remove);
+
+    item.append(header, content, metadata, actions);
+    fragment.append(item);
   }
+  elements.memoryList.replaceChildren(fragment);
   // Attach action listeners
   elements.memoryList.querySelectorAll(".memory-action.edit").forEach(btn => {
     btn.addEventListener("click", () => openEditForm(btn.dataset.id));
@@ -311,13 +395,7 @@ function renderMemories(memories) {
   });
 }
 
-function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-function openEditForm(memoryId) {
+async function openEditForm(memoryId) {
   memoryEditId = memoryId;
   if (!elements.memoryFormTitle || !elements.memoryFormId || !elements.memoryFormCategory ||
       !elements.memoryFormContent || !elements.memoryFormSource || !elements.memoryFormState ||
@@ -326,16 +404,19 @@ function openEditForm(memoryId) {
   elements.memoryFormId.value = memoryId;
   elements.memoryForm.style.display = "block";
   elements.memoryList.style.display = "none";
-  // Fetch the memory to populate the form
-  fetch(`/memories/${memoryId}`)
-    .then(r => r.json())
-    .then(mem => {
-      elements.memoryFormCategory.value = mem.category;
-      elements.memoryFormContent.value = mem.content;
-      elements.memoryFormSource.value = mem.source;
-      elements.memoryFormState.value = mem.state;
-    })
-    .catch(err => console.warn("[memory] Failed to fetch memory for edit:", err));
+  try {
+    const response = await fetch(`/memories/${encodeURIComponent(String(memoryId))}`);
+    if (!response.ok) throw new Error(`Falha ao carregar memória: ${response.status}`);
+    const mem = await response.json();
+    if (memoryEditId !== memoryId) return;
+    elements.memoryFormCategory.value = mem.category;
+    elements.memoryFormContent.value = mem.content;
+    elements.memoryFormSource.value = mem.source;
+    elements.memoryFormState.value = mem.state;
+  } catch (error) {
+    console.warn("[memory] Failed to fetch memory for edit:", error);
+    showError(`Erro ao carregar memória: ${error.message}`);
+  }
 }
 
 function openDeleteConfirm(memoryId) {
@@ -373,7 +454,9 @@ async function saveMemory() {
     relevance: 1.0,
   };
   const method = memoryEditId ? "PUT" : "POST";
-  const url = memoryEditId ? `/memories/${memoryEditId}` : "/memories";
+  const url = memoryEditId
+    ? `/memories/${encodeURIComponent(String(memoryEditId))}`
+    : "/memories";
   try {
     const response = await fetch(url, {
       method,
@@ -382,7 +465,7 @@ async function saveMemory() {
     });
     if (!response.ok) throw new Error(`Falha ao salvar memória: ${response.status}`);
     closeEditForm();
-    await loadMemories();
+    await refreshMemories();
   } catch (error) {
     console.warn("[memory] Failed to save memory:", error);
     showError(`Erro ao salvar memória: ${error.message}`);
@@ -392,12 +475,15 @@ async function saveMemory() {
 async function deleteMemory() {
   if (!memoryDeleteTargetId) return;
   try {
-    const response = await fetch(`/memories/${memoryDeleteTargetId}`, {
-      method: "DELETE",
-    });
+    const response = await fetch(
+      `/memories/${encodeURIComponent(String(memoryDeleteTargetId))}`,
+      {
+        method: "DELETE",
+      },
+    );
     if (!response.ok && response.status !== 204) throw new Error(`Falha ao excluir memória: ${response.status}`);
     closeDeleteConfirm();
-    await loadMemories();
+    await refreshMemories();
   } catch (error) {
     console.warn("[memory] Failed to delete memory:", error);
     showError(`Erro ao excluir memória: ${error.message}`);
@@ -405,22 +491,39 @@ async function deleteMemory() {
 }
 
 async function searchMemories(query) {
-  if (!query.trim()) {
+  const searchQuery = query.trim();
+  if (!searchQuery) {
     await loadMemories();
     return;
   }
+  const requestId = ++memoryRequestSequence;
   try {
+    const body = { query: searchQuery, limit: 20 };
+    if (memoryCurrentCategory !== "all") body.category = memoryCurrentCategory;
     const response = await fetch("/memories/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, limit: 20 }),
+      body: JSON.stringify(body),
     });
     if (!response.ok) throw new Error(`Falha na busca: ${response.status}`);
     const results = await response.json();
+    if (requestId !== memoryRequestSequence) return;
     renderMemories(results.map(r => r.record));
   } catch (error) {
     console.warn("[memory] Search failed:", error);
+    if (requestId === memoryRequestSequence) {
+      showMemoryMessage("Não foi possível concluir a busca.", true);
+    }
   }
+}
+
+function refreshMemories() {
+  if (memorySearchDebounce) {
+    clearTimeout(memorySearchDebounce);
+    memorySearchDebounce = null;
+  }
+  const query = elements.memorySearch?.value ?? "";
+  return query.trim() ? searchMemories(query) : loadMemories();
 }
 
 // ── Memory event listeners ────────────────────────────────────────────
@@ -452,14 +555,20 @@ function initMemoryControls() {
   elements.memoryDeleteConfirmBtn.addEventListener("click", deleteMemory);
 
   elements.memorySearch.addEventListener("input", (e) => {
-    searchMemories(e.target.value);
+    const query = e.target.value;
+    memoryRequestSequence += 1;
+    if (memorySearchDebounce) clearTimeout(memorySearchDebounce);
+    memorySearchDebounce = setTimeout(() => {
+      memorySearchDebounce = null;
+      searchMemories(query);
+    }, 250);
   });
 
   elements.memoryFilters.forEach(filter => {
     filter.addEventListener("click", () => {
       elements.memoryFilters.forEach(f => f.classList.toggle("active", f === filter));
       memoryCurrentCategory = filter.dataset.category ?? "all";
-      loadMemories();
+      refreshMemories();
     });
   });
 }
@@ -479,7 +588,7 @@ function setActivePanel(panel) {
   elements.conversation.hidden = !isConversation;
   // Carregar memórias quando a aba Memória for aberta
   if (panel === "memory") {
-    loadMemories();
+    refreshMemories();
   }
 }
 
@@ -671,12 +780,13 @@ function handleBotAudioToggle(event) {
 
 async function handleTextSend() {
   const input = elements.textInput;
-  if (!input) return;
+  if (!input || elements.textSend.disabled) return;
   const text = input.value.trim();
   if (!text) return;
 
   // Desabilita o botão enquanto envia
   elements.textSend.disabled = true;
+  input.disabled = true;
   elements.textSend.textContent = "Enviando...";
 
   // Exibe a mensagem do usuário imediatamente
@@ -695,7 +805,9 @@ async function handleTextSend() {
 
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || `Falha no servidor: ${response.status}`);
+      throw new Error(
+        errData.detail || errData.error || `Falha no servidor: ${response.status}`,
+      );
     }
 
     const data = await response.json();
@@ -724,7 +836,8 @@ async function handleTextSend() {
     updateMessage(assistantMsg, `Erro: ${error.message}`, false);
     showError(error.message);
   } finally {
-    elements.textSend.disabled = false;
+    elements.textSend.disabled = !input.value.trim();
+    input.disabled = false;
     elements.textSend.textContent = "Enviar";
     input.focus();
   }
@@ -850,9 +963,15 @@ function initDebugPanel() {
   // Expose global debug function for rtvi-adapter
   window.ainexDebug = (message, type = "info") => {
     const entry = document.createElement("div");
-    entry.className = `debug-entry ${type}`;
+    entry.className = "debug-entry";
+    entry.classList.add(["info", "error"].includes(type) ? type : "info");
     const timestamp = new Date().toLocaleTimeString();
-    entry.innerHTML = `<span class="debug-timestamp">[${timestamp}]</span> ${message}`;
+    const timeElement = document.createElement("span");
+    timeElement.className = "debug-timestamp";
+    timeElement.textContent = `[${timestamp}]`;
+    const messageElement = document.createElement("span");
+    messageElement.textContent = String(message);
+    entry.append(timeElement, messageElement);
     elements.debugLog.appendChild(entry);
     elements.debugLog.scrollTop = elements.debugLog.scrollHeight;
   };

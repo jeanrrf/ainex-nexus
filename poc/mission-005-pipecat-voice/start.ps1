@@ -55,7 +55,13 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $server = Start-Process `
     -FilePath $python `
-    -ArgumentList @($bot, '--host', '127.0.0.1', '--port', '7860', '--transport', 'webrtc') `
+    -ArgumentList @(
+        $bot,
+        '--host', '127.0.0.1',
+        '--port', '7860',
+        '--transport', 'webrtc',
+        '--allowed-origins', 'http://127.0.0.1:7860', 'http://localhost:7860'
+    ) `
     -WorkingDirectory $root `
     -RedirectStandardOutput $stdoutLog `
     -RedirectStandardError $stderrLog `

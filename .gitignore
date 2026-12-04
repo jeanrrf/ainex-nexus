@@ -1,12 +1,15 @@
 # Python
 __pycache__/
-*.py[cod].venv/
+*.py[cod]
+.venv/
 venv/
 
 # Node.js
 node_modules/
 
-# Configuração local e segredos.env.env.*
+# Configuração local e segredos
+.env
+.env.*
 !.env.example
 
 # Windows
@@ -22,4 +25,13 @@ infrastructure/installers/
 logs/
 .coverage
 backend_start.log
+
+# Bancos de memória locais e seus arquivos auxiliares SQLite
+poc/mission-008-memory/data/*.db
+poc/mission-008-memory/data/*.db-*
+poc/mission-008-memory/backups/*.db
+poc/mission-008-memory/backups/*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
 

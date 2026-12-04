@@ -46,6 +46,26 @@ Missão 008: camada de memória persistente e inteligente para a AINEX NEXUS.
 
 Busca por categoria, palavras-chave, projeto, relevância, recência e confiança.
 O volume de contexto enviado ao LLM é controlado para não prejudicar a latência.
+Somente resultados em estado `approved` são elegíveis para o contexto do LLM;
+buscas de gerenciamento podem consultar outros estados explicitamente.
+
+As consultas FTS5 tratam o texto recebido como frase literal, não como sintaxe
+de operadores. O fallback `LIKE` é usado somente quando a tabela/extensão FTS5
+está indisponível; erros estruturais do SQLite são propagados.
+
+## Concorrência, backup e restore
+
+O adaptador serializa leituras, escritas, migrações, backup, restore e fechamento
+por uma única conexão SQLite compartilhada. O backup usa a API online do SQLite
+e publica o arquivo somente depois de uma verificação de integridade.
+
+Os endpoints locais aceitam arquivos `.db` diretamente dentro de
+`backups/`; caminhos são resolvidos canonicamente e arquivos/diretórios fora
+dessa pasta são recusados. O restore valida a integridade e o esquema de origem,
+restaura pela API online do SQLite sem copiar arquivos WAL/SHM e mantém uma
+cópia temporária do estado anterior para recuperação em caso de falha.
+`backups/test_backup.db` é um artefato de teste rastreado historicamente, não
+deve ser tratado como o banco ativo.
 
 ## Segurança
 
