@@ -215,3 +215,8 @@
    Compiling serialize-to-javascript v0.1.2
    Compiling tauri-macros v2.8.0
    Compiling tokio v1.54.1
+   Compiling tao v0.38.0
+   Compiling tauri-build v2.8.0
+   Compiling window-vibrancy v0.8.1
+   Compiling serde_repr v0.1.21
+   Compiling mime v0.3.18
