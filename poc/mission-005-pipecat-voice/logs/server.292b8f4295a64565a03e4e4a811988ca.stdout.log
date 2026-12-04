@@ -1,0 +1,37 @@
+
+╭─────────────────────────────────────────────────────╮
+│ ᓚᘏᗢ PIPECAT DEVELOPMENT RUNNER                      │
+│                                                     │
+│ Learn about running bots locally and in production: │
+│ https://docs.pipecat.ai/pipecat/deployment/overview │
+╰─────────────────────────────────────────────────────╯
+
+🚀 Bot ready! (WebRTC)
+   → Open: http://127.0.0.1:7860
+
+Looking for dist directory at: D:\AINEX_NEXUS\poc\mission-002-nemotron-voice\.venv\Lib\site-packages\pipecat_ai_prebuilt\client\dist
+INFO:     127.0.0.1:64136 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62313 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62313 - "POST /sessions/d9a135c2-16a7-4f96-bb3a-21a8698c8eff/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62313 - "PATCH /sessions/d9a135c2-16a7-4f96-bb3a-21a8698c8eff/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54303 - "GET /ainex/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49968 - "GET /ainex/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54303 - "GET /ainex/app.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56477 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56477 - "POST /sessions/8b49a75e-5231-4067-bc48-dfaa2b345f27/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56477 - "PATCH /sessions/8b49a75e-5231-4067-bc48-dfaa2b345f27/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64748 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64748 - "POST /sessions/46c857b2-16fc-4df0-b7b4-a76adffa70f5/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64748 - "PATCH /sessions/46c857b2-16fc-4df0-b7b4-a76adffa70f5/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57701 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57701 - "POST /sessions/772e30bc-a5c8-4898-8fe8-b9b85a5ac9f2/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57701 - "PATCH /sessions/772e30bc-a5c8-4898-8fe8-b9b85a5ac9f2/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56294 - "GET /ainex/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56294 - "GET /ainex/app.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54688 - "GET /ainex/app.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54688 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:55500 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55500 - "POST /sessions/f684ef73-aed7-4b30-bdec-3ec66635526e/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55500 - "PATCH /sessions/f684ef73-aed7-4b30-bdec-3ec66635526e/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52978 - "GET /ainex/app.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:49674 - "GET /ainex/app.js HTTP/1.1" 304 Not Modified

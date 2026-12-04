@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="AINEX NEXUS — interface local de conversa por voz."
+    />
+    <meta name="theme-color" content="#101522" />
+    <link rel="stylesheet" href="/ainex/app.css" />
+    <title>AINEX NEXUS | Voz</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/ainex/" aria-label="AINEX NEXUS, início">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36">
+              <path d="M18 5.5 29 12v12L18 30.5 7 24V12L18 5.5Z" />
+              <path d="M12 22.8 18 11l6 11.8M14.2 19h7.6" />
+              <circle cx="18" cy="18" r="2.1" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>AINEX <span>NEXUS</span></strong>
+            <small>INTERFACE DE VOZ</small>
+          </span>
+        </a>
+        <div class="topbar-meta">
+          <span class="local-indicator"><i></i> AMBIENTE LOCAL</span>
+          <span class="language-tag">PT-BR</span>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="conversation-panel" id="conversation-panel" aria-labelledby="conversation-title">
+          <div class="conversation-heading">
+            <div>
+              <p class="eyebrow">ESPAÇO DE CONVERSA</p>
+              <h1 id="conversation-title">Converse com a AINEX</h1>
+              <p class="heading-description">Uma conversa por voz, com você no controle.</p>
+            </div>
+            <button id="end-session" class="quiet-button" type="button" disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5" /></svg>
+              Encerrar
+            </button>
+          </div>
+
+          <div class="session-banner" aria-live="polite">
+            <span id="status-indicator" class="status-indicator" data-state="idle"></span>
+            <span id="status-label">Sessão encerrada</span>
+            <span class="banner-divider"></span>
+            <span id="status-detail">Inicie quando estiver pronto</span>
+          </div>
+
+          <!-- Audio level indicators -->
+          <div class="audio-levels" aria-hidden="true">
+            <div class="audio-level">
+              <span class="audio-level-label">Entrada</span>
+              <div class="audio-level-bar"><div id="local-audio-level" class="audio-level-fill"></div></div>
+            </div>
+            <div class="audio-level">
+              <span class="audio-level-label">Saída</span>
+              <div class="audio-level-bar"><div id="remote-audio-level" class="audio-level-fill"></div></div>
+            </div>
+          </div>
+
+          <!-- Panel tabs -->
+          <div class="panel-tabs" role="tablist">
+            <button class="panel-tab active" data-panel="conversation" role="tab" aria-selected="true">Conversa</button>
+            <button class="panel-tab" data-panel="metrics" role="tab" aria-selected="false">Métricas</button>
+            <button class="panel-tab" data-panel="events" role="tab" aria-selected="false">Eventos</button>
+            <button class="panel-tab" data-panel="settings" role="tab" aria-selected="false">Configurações</button>
+            <button class="panel-tab" data-panel="memory" role="tab" aria-selected="false">Memória</button>
+          </div>
+
+          <div id="conversation" class="conversation" role="log" aria-live="polite" aria-relevant="additions text">
+          </div>
+
+          <!-- Metrics panel -->
+          <div id="metrics-panel" class="panel hidden" role="tabpanel" aria-label="Métricas da sessão">
+                      <button class="return-button" type="button" onclick="setActivePanel('conversation')">← Voltar à conversa</button>
+            <div id="metrics-content" class="panel-content"></div>
+          </div>
+
+          <!-- Events panel -->
+          <div id="events-panel" class="panel hidden" role="tabpanel" aria-label="Eventos de depuração">
+                      <button class="return-button" type="button" onclick="setActivePanel('conversation')">← Voltar à conversa</button>
+            <div id="events-content" class="panel-content"></div>
+          </div>
+
+          <!-- Settings panel -->
+          <div id="settings-panel" class="panel hidden settings-panel" role="tabpanel" aria-label="Configurações da sessão">
+                      <button class="return-button" type="button" onclick="setActivePanel('conversation')">← Voltar à conversa</button>
+            <h3>Configurações</h3>
+            <div class="settings-group">
+              <h4>Dispositivos de áudio</h4>
+              <div class="setting-row">
+                <label>Microfone</label>
+                <select id="settings-mic-select" class="device-select" disabled>
+                  <option value="">Carregando...</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <label>Saída de áudio</label>
+                <select id="settings-speaker-select" class="device-select" disabled>
+                  <option value="">Carregando...</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-group">
+              <h4>Permissões</h4>
+              <div class="setting-row">
+                <span>Microfone</span>
+                <div class="device-status" id="settings-mic-status">
+                  <span class="status-dot status-unknown" aria-hidden="true"></span>
+                  <span>Desconhecido</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span>Saída de áudio</span>
+                <div class="device-status" id="settings-speaker-status">
+                  <span class="status-dot status-unknown" aria-hidden="true"></span>
+                  <span>Desconhecido</span>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <h4>Sessão</h4>
+              <div class="setting-row">
+                <span>Ambiente</span>
+                <span>Local (127.0.0.1)</span>
+              </div>
+              <div class="setting-row">
+                <span>Idioma</span>
+                <span>Português (Brasil)</span>
+              </div>
+              <div class="setting-row">
+                <span>Provedor de inferência</span>
+                <span>NVIDIA (local-first)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Memory panel -->
+          <div id="memory-panel" class="panel hidden memory-panel" role="tabpanel" aria-label="Memória persistente da AINEX">
+                      <button class="return-button" type="button" onclick="setActivePanel('conversation')">← Voltar à conversa</button>
+            <div class="memory-header">
+              <h3>Memória da AINEX</h3>
+              <p class="memory-subtitle">Informações que a AINEX retém entre conversas.</p>
+            </div>
+
+            <div class="memory-search">
+              <input type="search" id="memory-search" placeholder="Buscar memórias..." aria-label="Buscar memórias" />
+              <button id="memory-add" class="memory-button" type="button">+ Adicionar</button>
+            </div>
+
+            <div class="memory-filters">
+              <button class="memory-filter active" data-category="all">Todas</button>
+              <button class="memory-filter" data-category="personal">Pessoal</button>
+              <button class="memory-filter" data-category="project">Projetos</button>
+              <button class="memory-filter" data-category="episodic">Episódica</button>
+              <button class="memory-filter" data-category="operational">Operacional</button>
+            </div>
+
+            <div id="memory-list" class="memory-list">
+              <div class="empty-placeholder" style="color: var(--faint); font-size: 10px; text-align: center; padding: 20px;">Nenhuma memória ainda. Adicione informações para a AINEX reter entre conversas.</div>
+            </div>
+
+            <div id="memory-form" class="memory-form hidden">
+              <h4 id="memory-form-title">Nova memória</h4>
+              <div class="memory-form-group">
+                <label>Categoria</label>
+                <select id="memory-form-category">
+                  <option value="personal">Pessoal</option>
+                  <option value="project">Projeto</option>
+                  <option value="episodic">Episódica</option>
+                  <option value="operational">Operacional</option>
+                </select>
+              </div>
+              <div class="memory-form-group">
+                <label>Conteúdo</label>
+                <textarea id="memory-form-content" rows="3" placeholder="O que a AINEX deve lembrar?"></textarea>
+              </div>
+              <div class="memory-form-group">
+                <label>Origem</label>
+                <input id="memory-form-source" type="text" value="usuário" />
+              </div>
+              <div class="memory-form-group">
+                <label>Estado</label>
+                <select id="memory-form-state">
+                  <option value="candidate">Candidata (aguarda aprovação)</option>
+                  <option value="approved">Aprovada</option>
+                </select>
+              </div>
+              <div class="memory-form-actions">
+                <button id="memory-form-cancel" type="button">Cancelar</button>
+                <button id="memory-form-save" type="button">Salvar</button>
+              </div>
+              <input type="hidden" id="memory-form-id" />
+            </div>
+
+            <div id="memory-delete-confirm" class="memory-delete-confirm hidden">
+              <p>Tem certeza que deseja excluir esta memória?</p>
+              <div class="memory-delete-actions">
+                <button id="memory-delete-cancel" type="button">Cancelar</button>
+                <button id="memory-delete-confirm-btn" type="button">Excluir</button>
+              </div>
+              <input type="hidden" id="memory-delete-id" />
+            </div>
+          </div>
+
+          <div class="composer">
+            <div class="composer-note">
+              <span class="privacy-lock" aria-hidden="true">
+                <svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+              </span>
+              <span>O áudio só é enviado quando você inicia a conversa.</span>
+            </div>
+
+            <!-- Chat por texto — integrado ao compositor -->
+            <div class="text-composer">
+              <div class="text-input-wrapper">
+                <input
+                  type="text"
+                  id="text-input"
+                  class="text-input"
+                  placeholder="Digite sua mensagem…"
+                  autocomplete="off"
+                />
+                <button id="text-send" class="text-send-button" type="button" disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16">
+                    <path d="M2 21l23-12-23-12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="text-hint" id="text-hint">Pressione Enter para enviar</div>
+            </div>
+
+            <div class="composer-actions">
+              <p id="mic-hint">O microfone permanece desligado até você iniciar.</p>
+              <button id="start-session" class="mic-button fixed" type="button" aria-label="Iniciar conversa e ativar microfone">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="12" rx="3" />
+                  <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8" />
+                </svg>
+                <span>Iniciar conversa</span>
+              </button>
+              <button id="reconnect-session" class="reconnect-button" type="button" hidden>
+                Tentar novamente
+              </button>
+            </div>
+            <div id="error-message" class="error-message" role="alert" hidden></div>
+          </div>
+        </section>
+
+        <aside class="session-rail" aria-label="Informações da sessão">
+          <div class="rail-card status-card">
+            <p class="eyebrow">ESTADO DA SESSÃO</p>
+            <div class="state-visual" aria-hidden="true">
+              <div class="orbit orbit-one"></div>
+              <div class="orbit orbit-two"></div>
+              <div id="voice-core" class="voice-core" data-state="idle">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <h2 id="rail-state">Em espera</h2>
+            <p id="rail-description">Inicie a conversa para conectar seu microfone.</p>
+            <div class="state-steps" aria-label="Etapas da conversa">
+              <span data-step="connected">Conectada</span>
+              <span data-step="listening">Escutando</span>
+              <span data-step="thinking">Pensando</span>
+              <span data-step="speaking">Respondendo</span>
+            </div>
+          </div>
+
+          <div class="rail-card connection-card">
+            <p class="eyebrow">CONEXÃO</p>
+            <div class="connection-line"><span class="connection-dot"></span><strong>Pipecat</strong><span>WebRTC</span></div>
+            <div class="connection-line"><span class="connection-dot connection-dot-muted"></span><strong>Idioma</strong><span>Português (BR)</span></div>
+          </div>
+
+          <!-- Audio device controls -->
+          <div class="rail-card devices-card">
+            <p class="eyebrow">DISPOSITIVOS DE ÁUDIO</p>
+            <div class="device-control">
+              <label for="mic-select" class="device-label">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v7m0 7v3M4 10h12M7 13h6M10 16h2"/></svg>
+                Microfone
+              </label>
+              <select id="mic-select" class="device-select" disabled>
+                <option value="">Conectando...</option>
+              </select>
+            </div>
+            <div class="device-control">
+              <label for="speaker-select" class="device-label">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7v6l5 3V7l-5 3Z"/><path d="M13 5v10M15 3v14"/></svg>
+                Alto-falante
+              </label>
+              <select id="speaker-select" class="device-select" disabled>
+                <option value="">Conectando...</option>
+              </select>
+            </div>
+            <div class="device-control">
+              <label class="device-label toggle-label">
+                <input type="checkbox" id="bot-audio-toggle" checked />
+                <span class="toggle-slider"></span>
+                <span>Áudio da AINEX</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="privacy-note">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5 15 5v4.2c0 3.2-2.2 5.3-6 6.8-3.8-1.5-6-3.6-6-6.8V5l6-2.5Z"/><path d="m6.5 9 1.7 1.7L11.8 7"/></svg>
+            <p><strong>Sua privacidade importa</strong><span>Nenhuma conversa é salva nesta interface.</span></p>
+          </div>
+        </aside>
+      </main>
+      <footer class="footer"><span>AINEX NEXUS</span><span>Prova de conceito · ambiente local</span></footer>
+    </div>
+
+          <!-- Debug panel -->
+          <div id="debug-panel" class="debug-panel" style="display: none;">
+            <div class="debug-header">
+              <strong>Debug: Data Channel</strong>
+              <button id="debug-toggle" type="button">✕</button>
+            </div>
+            <div id="debug-log" class="debug-log"></div>
+          </div>
+
+          <!-- Audio element for bot's remote audio track -->
+          <audio id="bot-audio" autoplay playsinline hidden></audio>
+    <script type="module" src="/ainex/app.js"></script>
+  </body>
+</html>

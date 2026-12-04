@@ -1,0 +1,161 @@
+# ARCHITECTURE.md — AINEX NEXUS
+
+> Mapa de arquitetura atual da AINEX NEXUS após a Missão 008-A.
+> Representa o código existente, não intenções antigas.
+
+## 1. Visão geral
+
+AINEX NEXUS é uma assistente pessoal autônoma, local-first, com conversação por voz, executando em Windows 11 (127.0.0.1:7860). A arquitetura combina:
+
+- **Backend Python** (FastAPI + Pipecat 1.12.0) — pipeline de voz ASR → LLM → TTS via NVIDIA.
+- **Frontend web** (HTML/JS/CSS empacotado com esbuild) — interface própria em `/ainex/`, Playground original em `/client/`.
+- **Memory Core** (SQLite WAL + FTS5) — memória persistente local, injetada como contexto no LLM.
+- **Transporte WebRTC** (SmallWebRTC + RTVI) — comunicação bidirecional áudio/eventos entre frontend e backend.
+
+Nenhum modelo de IA roda localmente; ASR/LLM/TTS são chamados na nuvem NVIDIA via `NVIDIA_API_KEY` (restrita ao backend).
+
+## 2. Mapa de componentes (Mermaid)
+
+```mermaid
+flowchart TD
+    %% Usuário
+    U[Usuário / Microfone]
+
+    %% Interface
+    FE[Frontend AINEX /ainex/]
+    PG[Playground /client/]
+
+    %% Transporte
+    RTVI[RTVI / SmallWebRTC]
+    WS[WebRTC data channel + áudio]
+
+    %% Backend
+    API[FastAPI app]
+    HEALTH[GET /health]
+    CHAT[POST /chat/text]
+    MEM[API /memories]
+    PIPE[Pipeline Pipecat]
+
+    %% Pipeline de voz
+    IN[transport.input]
+    STT[NVIDIA Parakeet ASR]
+    LLM[NVIDIA Nemotron LLM]
+    TTS[NVIDIA Magpie TTS]
+    OUT[transport.output]
+
+    %% Memory Core
+    MEMSTORE[SQLiteMemoryStore]
+    MEMDB[(ainex_memory.db)]
+    MEMCTX[build_memory_context]
+
+    %% Frontend internos
+    RT[rtvi-adapter.js]
+    SS[session-state.js]
+    LS[localStorage prefs]
+
+    %% Fluxo
+    U -->|fala| FE
+    FE -->|WebRTC + RTVI| RTVI
+    RTVI -->|sinalização| API
+    API --> PIPE
+    PIPE --> IN
+    IN --> STT
+    STT -->|transcrição| LLM
+    LLM -->|texto| TTS
+    TTS -->|áudio| OUT
+    OUT -->|áudio| RTVI
+    RTVI -->|áudio/eventos| FE
+
+    %% Memory
+    PIPE -.->|LLMContextFrame| MEMCTX
+    MEMCTX -->|consulta| MEMSTORE
+    MEMSTORE <--> MEMDB
+    FE <-->|CRUD + busca| MEM
+    MEM --> MEMSTORE
+
+    %% Persistência de preferência
+    FE -.->|deviceId| LS
+    LS -.->|le/grava| FE
+
+    %% Estilo
+    classDef backend fill:#e1f5fe,stroke:#01579b;
+    classDef frontend fill:#fff3e0,stroke:#e65100;
+    classDef nvidia fill:#f3e5f5,stroke:#4a148c;
+    classDef mem fill:#e8f5e9,stroke:#1b5e20;
+    classDef infra fill:#fce4ec,stroke:#880e4f;
+
+    class API,HEALTH,CHAT,MEM,PIPE,IN,OUT backend;
+    class FE,PG,RT,SS,LS frontend;
+    class STT,LLM,TTS nvidia;
+    class MEMSTORE,MEMDB,MEMCTX mem;
+    class RTVI,WS infra;
+```
+
+## 3. Camadas e responsabilidades
+
+| Camada | Componente | Responsabilidade |
+|---|---|---|
+| Interface | `index.html`, `main.js`, `style.css`, `rtvi-adapter.js`, `session-state.js` | UI, estados de sessão, ponte RTVI, seleção de dispositivos, métricas, chat por texto, painel de memória |
+| Transporte | SmallWebRTC + RTVI | Sinalização WebRTC, canais de áudio e eventos RTVI (transcrição, TTS, latência) |
+| Backend | `bot.py` (FastAPI) | `/health`, `/chat/text`, montagem estática `/ainex/` e `/client/`, pipeline Pipecat |
+| Pipeline de voz | `bot.py` (Pipecat) | VAD (Silero) → ASR (Parakeet) → LLM (Nemotron) → TTS (Magpie) → saída áudio |
+| Memory Core | `memory_store.py`, `memory_api.py`, `memory_adapter.py` | Persistência SQLite WAL+FTS5, API REST `/memories`, injeção de contexto no LLM |
+| Instrumentação | `LatencyProcessor`, `_LatencyState` | Métricas de latência por estágio (ASR, LLM, TTS, end-to-end) |
+| Persistência prefs | `localStorage` | Apenas deviceId de microfone e saída de áudio (nunca áudio nem credenciais) |
+
+## 4. Fluxo de conversa por voz
+
+1. Usuário clica "Iniciar conversa" no frontend.
+2. Navegador solicita permissão de microfone.
+3. Frontend estabelece WebRTC + sinalização RTVI com o backend.
+4. Áudio do microfone entra via `transport.input()`.
+5. Silero VAD detecta início/fim de fala.
+6. Parakeet transcreve (ASR), emite `TranscriptionFrame`.
+7. `MemoryContextProcessor` injeta contexto de memória no system prompt.
+8. Nemotron gera resposta (LLM).
+9. Magpie sintetiza áudio (TTS).
+10. Áudio sai via `transport.output()` → reproduzido no navegador.
+11. `LatencyProcessor` em cada estágio envia métricas via RTVI para o frontend.
+
+## 5. Endpoints
+
+| Método | Caminho | Descrição |
+|---|---|---|
+| GET | `/health` | Health check (status, modelos, transporte) |
+| POST | `/chat/text` | Chat por texto: LLM + TTS opcional (requer `NVIDIA_API_KEY`) |
+| GET | `/memories` | Listar memórias (filtros: categoria, estado, escopo) |
+| POST | `/memories` | Criar memória |
+| GET | `/memories/stats` | Estatísticas do Memory Core |
+| POST | `/memories/search` | Busca full-text (FTS5) |
+| GET | `/memories/{id}` | Obter memória por ID |
+| PUT | `/memories/{id}` | Atualizar memória |
+| DELETE | `/memories/{id}` | Excluir memória |
+| POST | `/memories/backup` | Backup do banco SQLite |
+| POST | `/memories/restore` | Restaura backup |
+| GET/WS | `/client/` | Playground original (Pipecat prebuilt UI) |
+| GET | `/ainex/*` | Interface AINEX (estática, servida via StaticFiles) |
+
+## 6. Configurações fixas
+
+- **Host/porta:** `127.0.0.1:7860` (loopback apenas)
+- **ASR:** Parakeet 1.1B RNNT Multilingual (pt-BR)
+- **LLM:** `nvidia/nemotron-3.5-bolt-e4b` (NVIDIA NIM, OpenAI-compatible)
+- **TTS:** Magpie TTS Multilingual, voz `Magpie-Multilingual.PT-BR.Isabela` (24 kHz)
+- **VAD:** Silero VAD local (start_secs=0.2, stop_secs=0.35, interrupções habilitadas)
+- **Memória:** SQLite WAL + FTS5, 4 categorias, 4 estados, limite 5 registros por contexto LLM
+- **Credenciais:** `NVIDIA_API_KEY` via variável de ambiente, nunca exposta ao frontend nem logada
+
+## 7. Decisões arquiteturais
+
+- **Local-first:** processamento e persistência ocorrem na máquina do usuário; apenas inferência de IA sai para a NVIDIA.
+- **Pipecat mantido:** não substituído por outro framework de voz.
+- **Memory Core separado:** módulo independente com adaptador intercambiável, integrado via `MemoryContextProcessor`.
+- **Sem Docker para runtime:** Docker/WSL2 foram validados na Missão 003 mas não são usados pelo runtime atual.
+- **Nenhum TypeScript migrado:** frontend permanece em JavaScript vanilla + esbuild.
+
+## 8. Limites atuais
+
+- Não há autenticação/autorização (contexto local único).
+- Não há persistência de áudio ou transcrições.
+- Não há Memory Core com embeddings (apenas FTS5 textual).
+- Validação de voz ao vivo requer `NVIDIA_API_KEY` configurada pelo usuário.

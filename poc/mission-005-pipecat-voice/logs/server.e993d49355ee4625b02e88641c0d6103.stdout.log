@@ -1,0 +1,19 @@
+
+╭─────────────────────────────────────────────────────╮
+│ ᓚᘏᗢ PIPECAT DEVELOPMENT RUNNER                      │
+│                                                     │
+│ Learn about running bots locally and in production: │
+│ https://docs.pipecat.ai/pipecat/deployment/overview │
+╰─────────────────────────────────────────────────────╯
+
+🚀 Bot ready! (WebRTC)
+   → Open: http://127.0.0.1:7860
+
+Looking for dist directory at: D:\AINEX_NEXUS\poc\mission-002-nemotron-voice\.venv\Lib\site-packages\pipecat_ai_prebuilt\client\dist
+INFO:     127.0.0.1:61441 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64433 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64433 - "POST /sessions/f38de215-e7a2-4f08-99db-e1c57f1d82d9/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64433 - "PATCH /sessions/f38de215-e7a2-4f08-99db-e1c57f1d82d9/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65436 - "POST /start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65436 - "POST /sessions/410538e9-4812-4131-9e3e-8409e281cd50/api/offer HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65436 - "PATCH /sessions/410538e9-4812-4131-9e3e-8409e281cd50/api/offer HTTP/1.1" 200 OK

@@ -1,0 +1,32 @@
+
+╭─────────────────────────────────────────────────────╮
+│ ᓚᘏᗢ PIPECAT DEVELOPMENT RUNNER                      │
+│                                                     │
+│ Learn about running bots locally and in production: │
+│ https://docs.pipecat.ai/pipecat/deployment/overview │
+╰─────────────────────────────────────────────────────╯
+
+🚀 Bot ready! (WebRTC)
+   → Open: http://127.0.0.1:7860
+
+Looking for dist directory at: D:\AINEX_NEXUS\poc\mission-002-nemotron-voice\.venv\Lib\site-packages\pipecat_ai_prebuilt\client\dist
+INFO:     127.0.0.1:62909 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57965 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57966 - "GET /memories/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57967 - "GET /memories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57968 - "POST /memories HTTP/1.1" 201 Created
+INFO:     127.0.0.1:57977 - "GET /memories/search?q=respostas HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:57978 - "POST /memories/backup HTTP/1.1" 422 Unprocessable Content
+INFO:     127.0.0.1:57981 - "GET /memories/search?q=respostas HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:57982 - "POST /memories/backup HTTP/1.1" 422 Unprocessable Content
+INFO:     127.0.0.1:64137 - "POST /memories/backup?destination=D:\AINEX_NEXUS\poc\mission-008-memory\backups\test_backup.db HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64147 - "PUT /memories/bcd216e7-4673-4259-b989-4ce7211849ca HTTP/1.1" 422 Unprocessable Content
+INFO:     127.0.0.1:64150 - "DELETE /memories/a7bd7bff-8cdb-4194-9955-c09ea17620d7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64154 - "PUT /memories/bcd216e7-4673-4259-b989-4ce7211849ca HTTP/1.1" 422 Unprocessable Content
+INFO:     127.0.0.1:64158 - "GET /memories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55523 - "GET /ainex/memories?limit=5 HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:55524 - "GET /memories?limit=5 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55526 - "PUT /memories/bcd216e7-4673-4259-b989-4ce7211849ca HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55527 - "GET /memories/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55528 - "GET /memories/search?q=test HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:55531 - "GET /memories/search?q=updated HTTP/1.1" 404 Not Found

@@ -1,0 +1,491 @@
+import base64
+import io
+import os
+import sys
+import time
+import uuid
+import wave
+from pathlib import Path
+
+import riva.client
+import riva.client.proto.riva_audio_pb2 as raudio
+from fastapi.staticfiles import StaticFiles
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import (
+    AudioRawFrame,
+    InputAudioRawFrame,
+    LLMContextFrame,
+    LLMTextFrame,
+    TranscriptionFrame,
+    TTSStartedFrame,
+)
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.processors.frame_processor import FrameProcessor
+from pipecat.processors.frameworks.rtvi import RTVIObserver, RTVIProcessor
+from pipecat.runner.run import app, main
+from pipecat.runner.utils import create_transport
+from pipecat.services.nvidia.llm import NvidiaLLMService
+from pipecat.services.nvidia.stt import NvidiaSTTService
+from pipecat.services.nvidia.tts import NvidiaTTSService, NvidiaTTSSettings
+from pipecat.transcriptions.language import Language
+from pipecat.transports.base_transport import TransportParams
+from pipecat.turns.user_start.vad_user_turn_start_strategy import (
+    VADUserTurnStartStrategy,
+)
+from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
+    SpeechTimeoutUserTurnStopStrategy,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+AINEX_UI_DIST = Path(__file__).resolve().parents[1] / "mission-007-ainex-ui" / "dist"
+app.mount(
+    "/ainex",
+    StaticFiles(directory=AINEX_UI_DIST, html=True),
+    name="ainex-ui",
+)
+
+# Memory Core integration
+memory_api_path = Path(__file__).resolve().parents[1] / "mission-008-memory"
+if str(memory_api_path) not in sys.path:
+    sys.path.insert(0, str(memory_api_path))
+
+from memory_api import build_memory_context
+from memory_api import router as memory_router
+
+app.include_router(memory_router)
+
+NVIDIA_SPEECH_SERVER = "grpc.nvcf.nvidia.com:443"
+PARAKEET_FUNCTION_ID = "71203149-d3b7-4460-8231-1be2543a1fca"
+MAGPIE_FUNCTION_ID = "877104f7-e885-42b9-8de8-f6e4c6303969"
+MAGPIE_VOICE_ID = "Magpie-Multilingual.PT-BR.Isabela"
+NEMOTRON_MODEL = "nvidia/nemotron-3.5-bolt-e4b"
+
+
+class MemoryContextProcessor(FrameProcessor):
+    """Injeta contexto de memória baseado na transcrição do usuário antes do LLM.
+
+    Intercepta LLMContextFrame contendo a mensagem do usuário, chama
+    build_memory_context com o texto real e insere uma mensagem do sistema
+    com o contexto recuperado antes que o frame chegue ao LLM.
+    """
+
+    def __init__(self, limit: int = 5):
+        super().__init__()
+        self._limit = limit
+        self._base_system: str | None = None
+
+    def set_base_system(self, content: str):
+        self._base_system = content
+
+    async def process_frame(self, frame, direction):
+        if isinstance(frame, LLMContextFrame) and self._base_system is not None:
+            # Extrair a última mensagem do usuário do contexto
+            user_text = ""
+            for msg in reversed(frame.context.get_messages()):
+                if msg.get("role") == "user":
+                    user_text = msg.get("content", "") or ""
+                    break
+
+            memory_context = build_memory_context(
+                user_message=user_text, limit=self._limit
+            )
+            messages = list(frame.context.get_messages())
+            if memory_context:
+                messages.insert(
+                    0,
+                    {
+                        "role": "system",
+                        "content": self._base_system + "\n\n" + memory_context,
+                    },
+                )
+            else:
+                messages.insert(
+                    0,
+                    {
+                        "role": "system",
+                        "content": self._base_system,
+                    },
+                )
+            new_context = LLMContext(messages=messages)
+            await self.push_frame(LLMContextFrame(context=new_context))
+        else:
+            await self.push_frame(frame, direction)
+
+
+# ── Latência por etapa (instrumentação backend) ─────────────────────────
+
+
+class _LatencyState:
+    """Estado compartilhado de medição de latência entre estágios do pipeline."""
+
+    def __init__(self):
+        self.turn_id: str | None = None
+        self.audio_input_time: float | None = None
+        self.transcription_time: float | None = None
+        self.llm_first_token_time: float | None = None
+        self.tts_start_time: float | None = None
+        self.first_audio_time: float | None = None
+
+    def reset(self):
+        self.turn_id = uuid.uuid4().hex[:8]
+        self.audio_input_time = None
+        self.transcription_time = None
+        self.llm_first_token_time = None
+        self.tts_start_time = None
+        self.first_audio_time = None
+
+
+class LatencyProcessor(FrameProcessor):
+    """Mede latência por estágio (ASR → LLM → TTS) e envia via RTVI para o frontend.
+
+    Cada instância fica posicionada em um ponto do pipeline e captura os frames
+    relevantes para calcular o tempo gasto em cada estágio. Todas as instâncias
+    compartilham o mesmo _LatencyState para correlação de tempos entre estágios.
+    """
+
+    def __init__(self, rtvi: RTVIProcessor, state: _LatencyState, stage: str):
+        super().__init__()
+        self._rtvi = rtvi
+        self._state = state
+        self._stage = stage  # "input" | "stt" | "llm" | "tts"
+
+    async def process_frame(self, frame, direction):
+        now = time.monotonic()
+
+        if self._stage == "input":
+            if (
+                isinstance(frame, InputAudioRawFrame)
+                and self._state.audio_input_time is None
+            ):
+                self._state.audio_input_time = now
+                if self._state.turn_id is None:
+                    self._state.reset()
+
+        elif self._stage == "stt":
+            if (
+                isinstance(frame, TranscriptionFrame)
+                and frame.finalized
+                and self._state.transcription_time is None
+            ):
+                self._state.transcription_time = now
+                if self._state.audio_input_time is not None:
+                    await self._send(
+                        "asr-latency-ms", (now - self._state.audio_input_time) * 1000
+                    )
+
+        elif self._stage == "llm":
+            if (
+                isinstance(frame, LLMTextFrame)
+                and self._state.llm_first_token_time is None
+            ):
+                self._state.llm_first_token_time = now
+                if self._state.transcription_time is not None:
+                    await self._send(
+                        "llm-latency-ms", (now - self._state.transcription_time) * 1000
+                    )
+
+        elif self._stage == "tts":
+            if (
+                isinstance(frame, TTSStartedFrame)
+                and self._state.tts_start_time is None
+            ):
+                self._state.tts_start_time = now
+            if (
+                isinstance(frame, AudioRawFrame)
+                and not isinstance(frame, InputAudioRawFrame)
+                and self._state.first_audio_time is None
+            ):
+                self._state.first_audio_time = now
+                if self._state.tts_start_time is not None:
+                    await self._send(
+                        "tts-latency-ms", (now - self._state.tts_start_time) * 1000
+                    )
+                if self._state.llm_first_token_time is not None:
+                    await self._send(
+                        "llm-to-audio-ms",
+                        (now - self._state.llm_first_token_time) * 1000,
+                    )
+                if self._state.audio_input_time is not None:
+                    await self._send(
+                        "e2e-backend-latency-ms",
+                        (now - self._state.audio_input_time) * 1000,
+                    )
+
+        await self.push_frame(frame, direction)
+
+    async def _send(self, name: str, value_ms: float):
+        if self._rtvi:
+            await self._rtvi.send_server_message(
+                {
+                    "type": "latency-metric",
+                    "name": name,
+                    "value_ms": round(value_ms, 1),
+                    "turn_id": self._state.turn_id,
+                }
+            )
+
+
+@app.get("/health")
+async def health():
+    return {
+        "status": "ok",
+        "language": "pt-BR",
+        "asr": "Parakeet 1.1B RNNT Multilingual",
+        "llm": NEMOTRON_MODEL,
+        "tts": "Magpie TTS Multilingual",
+        "voice": MAGPIE_VOICE_ID,
+        "transport": "WebRTC",
+    }
+
+
+# ── Chat por texto (incrementa o assistente de voz) ──────────────────────
+_llm_client = None
+
+
+def _get_llm_client():
+    global _llm_client
+    if _llm_client is None:
+        from openai import AsyncOpenAI
+
+        _llm_client = AsyncOpenAI(
+            api_key=os.getenv("NVIDIA_API_KEY"),
+            base_url="https://integrate.api.nvidia.com/v1",
+        )
+    return _llm_client
+
+
+async def _generate_tts_audio(text: str, api_key: str) -> str | None:
+    """Gera áudio TTS via NVIDIA Magpie (gRPC direto) e retorna base64 (WAV) ou None."""
+    try:
+        auth = riva.client.Auth(
+            None,
+            True,
+            NVIDIA_SPEECH_SERVER,
+            [
+                ["function-id", MAGPIE_FUNCTION_ID],
+                ["authorization", f"Bearer {api_key}"],
+            ],
+        )
+        tts_service = riva.client.SpeechSynthesisService(auth)
+
+        response = tts_service.synthesize(
+            text=text,
+            voice_name=MAGPIE_VOICE_ID,
+            language_code="pt-BR",
+            encoding=raudio.AudioEncoding.LINEAR_PCM,
+            sample_rate_hz=24000,
+        )
+
+        audio_chunks: list[bytes] = []
+        if response.audio:
+            audio_chunks.append(response.audio)
+
+        if not audio_chunks:
+            return None
+
+        raw_audio = b"".join(audio_chunks)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)  # 16-bit PCM
+            wf.setframerate(24000)
+            wf.writeframes(raw_audio)
+        buf.seek(0)
+        return base64.b64encode(buf.read()).decode("ascii")
+    except Exception as exc:  # noqa: BLE001 — fallback intencional: TTS indisponível não bloqueia o chat por texto
+        print(f"[chat/text] TTS indisponível: {exc}")
+        return None
+
+
+@app.post("/chat/text")
+async def chat_text(payload: dict):
+    """Endpoint de chat por texto: recebe uma mensagem, responde via LLM e (opcional) TTS."""
+    api_key = os.getenv("NVIDIA_API_KEY")
+    if not api_key:
+        return {"error": "NVIDIA_API_KEY indisponível"}, 500
+
+    user_text = (payload or {}).get("text", "").strip()
+    if not user_text:
+        return {"error": "Texto vazio"}, 400
+
+    # Contexto de memória baseado na mensagem do usuário
+    memory_context = build_memory_context(user_message=user_text, limit=5)
+    system_content = (
+        "Você é a AINEX NEXUS, uma assistente pessoal em uma prova de conceito. "
+        "Converse naturalmente em português brasileiro, com respostas claras e "
+        "objetivas. Não afirme ter executado ações ou acessado dados que não "
+        "recebeu."
+    )
+    if memory_context:
+        system_content += "\n\n" + memory_context
+
+    # Chamada ao LLM Nemotron via API OpenAI-compatible da NVIDIA NIM
+    try:
+        client = _get_llm_client()
+        completion = await client.chat.completions.create(
+            model=NEMOTRON_MODEL,
+            messages=[
+                {"role": "system", "content": system_content},
+                {"role": "user", "content": user_text},
+            ],
+            temperature=0.6,
+            max_tokens=256,
+        )
+        reply_text = completion.choices[0].message.content or ""
+    except Exception as exc:  # noqa: BLE001 — erro no LLM não derruba o endpoint; retorna 500 com mensagem
+        print(f"[chat/text] Erro no LLM: {exc}")
+        return {"error": f"Falha ao gerar resposta: {exc}"}, 500
+
+    # Geração de áudio TTS (não bloqueante para o texto)
+    audio_base64 = await _generate_tts_audio(reply_text, api_key)
+
+    return {
+        "text": reply_text,
+        "audio_base64": audio_base64,
+        "language": "pt-BR",
+    }
+
+
+async def bot(runner_args):
+    api_key = os.getenv("NVIDIA_API_KEY")
+    if not api_key:
+        raise RuntimeError("NVIDIA_API_KEY is unavailable to the Pipecat process.")
+
+    transport = await create_transport(
+        runner_args,
+        {
+            "webrtc": lambda: TransportParams(
+                audio_in_enabled=True,
+                audio_in_sample_rate=16000,
+                audio_out_enabled=True,
+                audio_out_sample_rate=24000,
+            )
+        },
+    )
+
+    stt = NvidiaSTTService(
+        api_key=api_key,
+        server=NVIDIA_SPEECH_SERVER,
+        use_ssl=True,
+        model_function_map={
+            "function_id": PARAKEET_FUNCTION_ID,
+            "model_name": "parakeet-1.1b-rnnt-multilingual-asr",
+        },
+        settings=NvidiaSTTService.Settings(
+            language=Language.PT_BR,
+            automatic_punctuation=True,
+            interim_results=True,
+        ),
+    )
+    llm = NvidiaLLMService(
+        api_key=api_key,
+        settings=NvidiaLLMService.Settings(
+            model=NEMOTRON_MODEL,
+            temperature=0.6,
+            max_tokens=256,
+        ),
+    )
+    tts = NvidiaTTSService(
+        api_key=api_key,
+        server=NVIDIA_SPEECH_SERVER,
+        use_ssl=True,
+        model_function_map={
+            "function_id": MAGPIE_FUNCTION_ID,
+            "model_name": "magpie-tts-multilingual",
+        },
+        settings=NvidiaTTSSettings(
+            voice=MAGPIE_VOICE_ID,
+            language=Language.PT_BR,
+        ),
+    )
+
+    system_content = (
+        "Você é a AINEX NEXUS, uma assistente pessoal em uma prova de conceito. "
+        "Converse naturalmente em português brasileiro, com respostas claras e "
+        "objetivas. Não afirme ter executado ações ou acessado dados que não "
+        "recebeu. Não inicie a conversa; aguarde a fala do usuário."
+    )
+
+    # Processor que injeta contexto de memória baseado na transcrição do usuário
+    memory_processor = MemoryContextProcessor(limit=5)
+    memory_processor.set_base_system(system_content)
+
+    context = LLMContext(
+        messages=[
+            {
+                "role": "system",
+                "content": system_content,
+            }
+        ]
+    )
+    context_aggregators = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(
+                sample_rate=16000,
+                params=VADParams(start_secs=0.2, stop_secs=0.35),
+            ),
+            user_turn_strategies=UserTurnStrategies(
+                start=[VADUserTurnStartStrategy(enable_interruptions=True)],
+                stop=[
+                    SpeechTimeoutUserTurnStopStrategy(
+                        user_speech_timeout=0.7,
+                        wait_for_transcript=True,
+                    )
+                ],
+            ),
+        ),
+    )
+    rtvi = RTVIProcessor()
+    # Estado compartilhado de latência por estágio
+    latency_state = _LatencyState()
+
+    # Processadores de latência posicionados em cada estágio do pipeline
+    latency_input = LatencyProcessor(rtvi, latency_state, "input")
+    latency_stt = LatencyProcessor(rtvi, latency_state, "stt")
+    latency_llm = LatencyProcessor(rtvi, latency_state, "llm")
+    latency_tts = LatencyProcessor(rtvi, latency_state, "tts")
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            latency_input,  # captura InputAudioRawFrame (início da fala do usuário)
+            rtvi,
+            stt,
+            latency_stt,  # captura TranscriptionFrame finalizada (fim do ASR)
+            context_aggregators.user(),
+            memory_processor,
+            llm,
+            latency_llm,  # captura LLMTextFrame (primeiro token do LLM)
+            tts,
+            latency_tts,  # captura TTSStartedFrame + AudioRawFrame (fim do TTS)
+            transport.output(),
+            context_aggregators.assistant(),
+        ]
+    )
+    task = PipelineTask(
+        pipeline,
+        params=PipelineParams(
+            audio_in_sample_rate=16000,
+            audio_out_sample_rate=24000,
+            enable_metrics=True,
+            enable_usage_metrics=True,
+        ),
+        rtvi_processor=rtvi,
+        observers=[RTVIObserver(rtvi)],
+    )
+    await PipelineRunner(handle_sigint=False).run(task)
+
+
+if __name__ == "__main__":
+    if not os.getenv("NVIDIA_API_KEY"):
+        raise SystemExit("NVIDIA_API_KEY is unavailable; its value is not displayed.")
+    main()

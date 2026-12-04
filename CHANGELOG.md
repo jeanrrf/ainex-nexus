@@ -1,0 +1,83 @@
+# CHANGELOG.md
+
+Registro das missões e alterações efetivamente concluídas na AINEX NEXUS.
+
+## Missão 001 — Preparação do ambiente de desenvolvimento
+
+- Diagnóstico do ambiente (Windows, Python, Node.js, npm, Git, VS Code, PowerShell, espaço em D:)
+- Criação da estrutura de diretórios em D:\AINEX_Nexus
+- Criação de `poc-01-voice/README.md`
+
+## Missão 002 — Integração inicial com NVIDIA e Pipecat
+
+- Configuração de ambiente virtual Python
+- Dependências para POC de voz
+
+## Missão 003 — Instalação e validação do Docker Desktop e WSL2
+
+- Docker Desktop e WSL2 instalados e validados
+
+## Missão 004 — Preparação da configuração de execução
+
+- Scripts de inicialização e encerramento do backend
+
+## Missão 005 — Implementação da POC de voz com Pipecat, NVIDIA e SmallWebRTC
+
+- Backend Pipecat (bot.py) com pipeline de voz
+- Memory API (memory_api.py)
+- ASR Parakeet, LLM Nemotron, TTS Magpie, Silero VAD
+- SmallWebRTC + RTVI
+- Scripts start.ps1 / stop.ps1
+
+## Missão 006 — Auditoria, documentação, feedback operacional e análise arquitetural
+
+- Documentação de missões anteriores
+- Análise arquitetural inicial
+
+## Missão 007 — Criação da interface web própria
+
+- Frontend HTML/CSS/JS com aura neural esférica azul
+- Abas, chat por texto, painel de memória, métricas
+- RTVI adapter, máquina de estados da sessão
+
+## Missão 007-R1 — Correções de paridade funcional e integração
+
+- Correções de microfone
+- Correção de duplicação de texto
+- Navegação de abas
+
+## Missão 007-R2 — Estabilização, melhorias visuais, persistência de dispositivos e instrumentação de latência
+
+- Persistência de dispositivos via localStorage
+- Botão principal fixo
+- Instrumentação de latência (LatencyProcessor)
+- Atualização de voice-feedback.jsonl
+- Atualização de VOICE_KNOWLEDGE_BASE.md
+
+## Missão 008 — Memory Core
+
+- SQLiteMemoryStore com CRUD, FTS5, migrações versionadas
+- MemoryAdapter (interface abstrata)
+- Migração 001_create_memories.sql
+- 9 testes unitários
+
+## Missão 008-A — Technical Excellence Audit (em andamento)
+
+- docs/ARCHITECTURE.md — mapa de arquitetura com Mermaid
+- docs/MODULE_INVENTORY.md — inventário e classificação de módulos
+- docs/PROBLEMS_FOUND.md — problemas encontrados e correções
+- Correção: @validator → @field_validator (Pydantic V2) em memory_api.py (4 ocorrências)
+- Correção: import ausente NvidiaTTSService/NvidiaTTSSettings em bot.py (bug F821 real)
+- Correção: implicit Optional `req: MemoryUpdateRequest = None` → `req: MemoryUpdateRequest | None = None` em memory_api.py
+- Correções ruff: F401/I001/RUF100/SIM102/UP017/UP037/F541 em bot.py, memory_api.py, memory_store.py, memory_adapter.py
+- # noqa: BLE001 em 4 blocos except Exception intencionais (graceful degradation)
+- # noqa: PYI034 em memory_store.py:370 (falso positivo, já retorna self)
+- Ruff check e format: 100% limpos
+- Mypy: 1 de 8 erros corrigido (P4), 7 pendentes (documentados em TECHNICAL_DEBT.md)
+- Testes de baseline: 13/13 passando (sem warnings de Pydantic deprecated)
+- Coverage: 86% no Memory Core
+- Build do frontend: aprovado
+- DEVELOPMENT.md ✓
+- OPERATIONS.md ✓
+- TECHNICAL_DEBT.md ✓
+- Validação ao vivo do pipeline de voz: backend iniciado com NVIDIA_API_KEY definida; health check OK (ASR Parakeet, LLM Nemotron, TTS Magpie, WebRTC); /ainex/ e /client/ acessíveis; rotas de memória funcionando. P3 resolvido.

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AINEX voice operational feedback",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "mission",
+    "date",
+    "component",
+    "objective",
+    "configuration",
+    "expected",
+    "observed",
+    "classification",
+    "evidence",
+    "cause",
+    "correction",
+    "post_correction",
+    "next_action"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mission": {
+      "type": "string",
+      "minLength": 1
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "component": {
+      "type": "string",
+      "minLength": 1
+    },
+    "objective": {
+      "type": "string",
+      "minLength": 1
+    },
+    "configuration": {
+      "type": "object"
+    },
+    "expected": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "observed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "classification": {
+      "enum": [
+        "aprovado",
+        "reprovado",
+        "parcial",
+        "bloqueado"
+      ]
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cause": {
+      "type": "string"
+    },
+    "correction": {
+      "type": "string"
+    },
+    "post_correction": {
+      "type": "string"
+    },
+    "next_action": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

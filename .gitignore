@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod].venv/
+venv/
+
+# Node.js
+node_modules/
+
+# Configuração local e segredos.env.env.*
+!.env.example
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Installers grandes (não versionar executáveis)
+infrastructure/installers/
+*.exe
+
+# Artefatos de execução e logs (não versionar)
+*.log
+logs/
+.coverage
+backend_start.log
+
