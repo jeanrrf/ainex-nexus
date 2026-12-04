@@ -28,16 +28,22 @@ logs/
 backend_start.log
 
 # Bancos de memória locais e seus arquivos auxiliares SQLite
-poc/mission-008-memory/data/*.db
-poc/mission-008-memory/data/*.db-*
-poc/mission-008-memory/backups/*.db
-poc/mission-008-memory/backups/*.db-*
+*.db
+*.db-*
 *.sqlite
 *.sqlite3
 *.sqlite-*
 
 # Logs de build do Tauri
 desktop/ainex-local/src-tauri/build_output.txt
+
+# Build artifacts do frontend Tauri (não versionar)
+desktop/ainex-local/dist/
+desktop/ainex-local/index.html
+desktop/ainex-local/build_output.txt
+
+# Build artifacts do desktop antigo (não versionar)
+desktop/dist/
 
 # Dados locais do banco de memória (gerados em runtime)
 core/ainex-core/data/
