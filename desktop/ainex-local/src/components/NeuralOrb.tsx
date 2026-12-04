@@ -66,19 +66,28 @@ const stateColors: Record<OrbState, string> = {
   error: '#ff0000',
 };
 
+const stateConfig: Record<OrbState, { intensity: number; rotationSpeed: number; pulseSpeed: number }> = {
+  idle: { intensity: 1, rotationSpeed: 0.3, pulseSpeed: 1 },
+  listening: { intensity: 1.5, rotationSpeed: 0.6, pulseSpeed: 2 },
+  processing: { intensity: 1.8, rotationSpeed: 1.0, pulseSpeed: 3 },
+  speaking: { intensity: 2.5, rotationSpeed: 1.5, pulseSpeed: 4 },
+  error: { intensity: 3, rotationSpeed: 2.0, pulseSpeed: 6 },
+};
+
 export default function NeuralOrb({ state = 'idle' }: NeuralOrbProps) {
   const ref = useRef<import('three').Mesh>(null);
   const [time, setTime] = useState(0);
+  const config = stateConfig[state];
 
   useFrame((_, delta) => {
     setTime((t) => t + delta);
     if (ref.current) {
-      ref.current.rotation.y += delta * 0.5;
-      ref.current.rotation.x += delta * 0.3;
+      ref.current.rotation.y += delta * config.rotationSpeed;
+      ref.current.rotation.x += delta * config.rotationSpeed * 0.6;
       const material = ref.current.material as ShaderMaterial;
       if (material && material.uniforms) {
-        material.uniforms.uTime.value = time;
-        material.uniforms.uIntensity.value = state === 'speaking' ? 2 : 1;
+        material.uniforms.uTime.value = time * config.pulseSpeed;
+        material.uniforms.uIntensity.value = config.intensity;
       }
     }
   });

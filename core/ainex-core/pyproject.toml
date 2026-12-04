@@ -1,0 +1,25 @@
+[project]
+name = "ainex-core"
+version = "0.1.0"
+description = "AINEX LOCAL Memory Core — Python backend with SQLite persistence"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+]
+
+[project.optional-dependencies]
+voice = [
+    "pipecat-ai[webrtc,nvidia]>=0.5.0",
+    "riva-client>=2.19.0",
+    "openai>=1.50.0",
+]
+
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["ainex_core*"]
