@@ -95,14 +95,16 @@ export default function NeuralOrb({ state = 'idle' }: NeuralOrbProps) {
   const color = stateColors[state];
 
   return (
-    <Canvas className="absolute inset-0 w-full h-full" shadows>
-      <ambientLight intensity={0.3} />
-      <pointLight position={[10, 10, 10]} intensity={1} />
-      <mesh ref={ref} scale={2}>
-        <sphereGeometry args={[1, 64, 64]} />
-        <neuralOrbMaterial attach="material" uColor={color} />
-      </mesh>
-    </Canvas>
+    <div className="absolute inset-0 w-full h-full bg-[#0a0a0a] flex items-center justify-center">
+      <Canvas className="w-full h-full" gl={{ preserveDrawingBuffer: true, powerPreference: "high-performance" }}>
+        <ambientLight intensity={0.5} />
+        <pointLight position={[10, 10, 10]} intensity={1.5} />
+        <mesh ref={ref} scale={2}>
+          <sphereGeometry args={[1, 64, 64]} />
+          <neuralOrbMaterial attach="material" uColor={color} />
+        </mesh>
+      </Canvas>
+    </div>
   );
 }
 
