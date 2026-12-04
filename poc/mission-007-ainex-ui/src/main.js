@@ -31,10 +31,8 @@ const elements = {
 
   // Panels
   conversationPanel: document.querySelector("#conversation-panel"),
-  metricsPanel: document.querySelector("#metrics-panel"),
   eventsPanel: document.querySelector("#events-panel"),
   settingsPanel: document.querySelector("#settings-panel"),
-  metricsContent: document.querySelector("#metrics-content"),
   eventsContent: document.querySelector("#events-content"),
   panelTabs: document.querySelectorAll(".panel-tab"),
 
@@ -236,25 +234,6 @@ function updateSpeakerSelect(speakers) {
     );
     settingsSpeakerSelect.disabled = speakers.length === 0;
   }
-}
-
-function addMetric(key, value) {
-  const placeholder = elements.metricsContent.querySelector(".empty-placeholder");
-  if (placeholder) placeholder.remove();
-  const item = document.createElement("div");
-  item.className = "metric-item";
-  const metricKey = document.createElement("span");
-  metricKey.className = "metric-key";
-  metricKey.textContent = String(key);
-  const metricValue = document.createElement("span");
-  metricValue.className = "metric-value";
-  metricValue.textContent = String(value);
-  item.append(metricKey, metricValue);
-  elements.metricsContent.append(item);
-}
-
-function clearMetrics() {
-  elements.metricsContent.innerHTML = `<div class="empty-placeholder" style="color: var(--faint); font-size: 10px; text-align: center; padding: 20px;">Sem métricas ainda. Inicie uma conversa para gerar dados de latência.</div>`;
 }
 
 function addEvent(event) {
@@ -578,14 +557,13 @@ function setActivePanel(panel) {
   elements.panelTabs.forEach(tab => {
     tab.classList.toggle("active", tab.dataset.panel === panel);
   });
-  // Exibe/oculta painéis
+  // Exibe/oculta painéis (usa classe CSS .hidden, não atributo HTML)
   const isConversation = panel === "conversation";
-  elements.metricsPanel.hidden = panel !== "metrics";
-  elements.eventsPanel.hidden = panel !== "events";
-  elements.settingsPanel.hidden = panel !== "settings";
-  elements.memoryPanel.hidden = panel !== "memory";
+  elements.eventsPanel.classList.toggle("hidden", panel !== "events");
+  elements.settingsPanel.classList.toggle("hidden", panel !== "settings");
+  elements.memoryPanel.classList.toggle("hidden", panel !== "memory");
   // O painel de conversa (#conversation) não tem classe .panel, usa hidden direto
-  elements.conversation.hidden = !isConversation;
+  elements.conversation.classList.toggle("hidden", !isConversation);
   // Carregar memórias quando a aba Memória for aberta
   if (panel === "memory") {
     refreshMemories();
@@ -685,7 +663,6 @@ async function connect() {
   clearError();
   assistantMessage = null;
   userMessages.clear();
-  clearMetrics();
   clearEvents();
   try {
     await session.connect();
@@ -887,22 +864,9 @@ session.addEventListener("assistant-speech-text", ({ detail }) => handleAssistan
 session.addEventListener("error", ({ detail }) => showError(detail.message));
 session.addEventListener("mics-updated", ({ detail }) => updateMicSelect(detail.mics));
 session.addEventListener("speakers-updated", ({ detail }) => updateSpeakerSelect(detail.speakers));
-session.addEventListener("metrics", ({ detail }) => {
-  // Handle metrics - could be array or object
-  if (Array.isArray(detail.data)) {
-    detail.data.forEach(m => addMetric(m.name, m.value));
-  } else if (detail.data) {
-    addMetric("metrics", JSON.stringify(detail.data));
-  }
-});
 session.addEventListener("server-message", ({ detail }) => {
   const { data } = detail || {};
   addEvent({ type: "server", data: data });
-  // Métricas de latência por estágio enviadas pelo backend
-  if (data?.type === "latency-metric") {
-    const label = data.name.replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-    addMetric(label, `${data.value_ms.toFixed(0)} ms`);
-  }
 });
 session.addEventListener("bot-interrupted", () => {
   addEvent({ type: "interrupted", data: { message: "Bot interrupted" } });
@@ -914,12 +878,6 @@ session.addEventListener("bot-interrupted", () => {
 session.addEventListener("local-audio-level", ({ detail }) => updateAudioLevel(elements.localAudioLevel, detail.level));
 session.addEventListener("remote-audio-level", ({ detail }) => updateAudioLevel(elements.remoteAudioLevel, detail.level));
 
-// Latency metrics display
-window.addEventListener("latency-delta", (event) => {
-  const { event: name, durationMs, detail } = event.detail;
-  const label = name.replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-  addMetric(label, `${durationMs.toFixed(0)} ms`);
-});
 session.addEventListener("state", ({ detail }) => {
   // Quando a sessão volta para conectada/escuta após a fala do assistente,
   // marca a última bolha como resposta final (não mais interim).
@@ -1007,8 +965,6 @@ initDebugPanel();
 // Initialize memory panel controls
 initMemoryControls();
 
-// Inicializar placeholders das abas métricas e eventos
-clearMetrics();
 clearEvents();
 
 renderState(SESSION_STATES.IDLE);

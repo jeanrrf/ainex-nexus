@@ -17419,11 +17419,11 @@ function setActivePanel(panel) {
     tab.classList.toggle("active", tab.dataset.panel === panel);
   });
   const isConversation = panel === "conversation";
-  elements.metricsPanel.hidden = panel !== "metrics";
-  elements.eventsPanel.hidden = panel !== "events";
-  elements.settingsPanel.hidden = panel !== "settings";
-  elements.memoryPanel.hidden = panel !== "memory";
-  elements.conversation.hidden = !isConversation;
+  elements.metricsPanel.classList.toggle("hidden", panel !== "metrics");
+  elements.eventsPanel.classList.toggle("hidden", panel !== "events");
+  elements.settingsPanel.classList.toggle("hidden", panel !== "settings");
+  elements.memoryPanel.classList.toggle("hidden", panel !== "memory");
+  elements.conversation.classList.toggle("hidden", !isConversation);
   if (panel === "memory") {
     refreshMemories();
   }

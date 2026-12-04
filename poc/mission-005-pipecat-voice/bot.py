@@ -67,7 +67,7 @@ app.mount(
 )
 
 # Memory Core integration
-memory_api_path = Path(__file__).resolve().parents[1] / "mission-008-memory"
+memory_api_path = Path(__file__).resolve().parent
 if str(memory_api_path) not in sys.path:
     sys.path.insert(0, str(memory_api_path))
 

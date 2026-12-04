@@ -69,19 +69,12 @@
           <!-- Panel tabs -->
           <div class="panel-tabs" role="tablist">
             <button class="panel-tab active" data-panel="conversation" role="tab" aria-selected="true">Conversa</button>
-            <button class="panel-tab" data-panel="metrics" role="tab" aria-selected="false">Métricas</button>
             <button class="panel-tab" data-panel="events" role="tab" aria-selected="false">Eventos</button>
             <button class="panel-tab" data-panel="settings" role="tab" aria-selected="false">Configurações</button>
             <button class="panel-tab" data-panel="memory" role="tab" aria-selected="false">Memória</button>
           </div>
 
           <div id="conversation" class="conversation" role="log" aria-live="polite" aria-relevant="additions text">
-          </div>
-
-          <!-- Metrics panel -->
-          <div id="metrics-panel" class="panel hidden" role="tabpanel" aria-label="Métricas da sessão">
-                      <button class="return-button" type="button" onclick="setActivePanel('conversation')">← Voltar à conversa</button>
-            <div id="metrics-content" class="panel-content"></div>
           </div>
 
           <!-- Events panel -->
