@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import List
@@ -64,6 +65,7 @@ class SQLiteMemoryStore(MemoryAdapter):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn: sqlite3.Connection | None = None
+        self._lock = threading.Lock()
         self._connect()
         self.migrate()
 
@@ -73,6 +75,11 @@ class SQLiteMemoryStore(MemoryAdapter):
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+
+    def _locked(self, fn):
+        """Execute `fn` under the store lock to serialize access to the shared connection."""
+        with self._lock:
+            return fn()
 
     def _executescript(self, script: str) -> None:
         assert self._conn is not None
@@ -116,6 +123,9 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def create(self, memory: MemoryCreateInput) -> MemoryRecord:
         """Create a new memory record."""
+        return self._locked(self._create_unlocked(memory))
+
+    def _create_unlocked(self, memory: MemoryCreateInput) -> MemoryRecord:
         MemoryAdapter.validate_category(memory.category)
         MemoryAdapter.validate_state(memory.state)
         MemoryAdapter.validate_confidence(memory.confidence)
@@ -155,6 +165,9 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def get(self, memory_id: str) -> MemoryRecord | None:
         """Retrieve a memory by its id."""
+        return self._locked(self._get_unlocked(memory_id))
+
+    def _get_unlocked(self, memory_id: str) -> MemoryRecord | None:
         assert self._conn is not None
         cur = self._conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,))
         row = cur.fetchone()
@@ -170,6 +183,21 @@ class SQLiteMemoryStore(MemoryAdapter):
         offset: int = 0,
     ) -> List[MemoryRecord]:
         """List memories with optional filters."""
+        return self._locked(
+            lambda: self._list_unlocked(
+                category=category, state=state, scope=scope, limit=limit, offset=offset
+            )
+        )
+
+    def _list_unlocked(
+        self,
+        *,
+        category: str | None = None,
+        state: str | None = None,
+        scope: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[MemoryRecord]:
         assert self._conn is not None
         conditions: list[str] = []
         params: list = []
@@ -203,6 +231,25 @@ class SQLiteMemoryStore(MemoryAdapter):
         return [_row_to_record(row) for row in cur.fetchall()]
 
     def search(
+        self,
+        *,
+        query: str,
+        category: str | None = None,
+        state: str | None = None,
+        scope: str | None = None,
+        limit: int = 20,
+    ) -> List[MemorySearchResult]:
+        """Full-text search over memory content using SQLite FTS5.
+
+        Falls back to a LIKE-based search if FTS5 is unavailable.
+        """
+        return self._locked(
+            lambda: self._search_unlocked(
+                query=query, category=category, state=state, scope=scope, limit=limit
+            )
+        )
+
+    def _search_unlocked(
         self,
         *,
         query: str,
@@ -286,6 +333,9 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def update(self, memory_id: str, patch: MemoryUpdateInput) -> MemoryRecord | None:
         """Update fields of an existing memory."""
+        return self._locked(lambda: self._update_unlocked(memory_id, patch))
+
+    def _update_unlocked(self, memory_id: str, patch: MemoryUpdateInput) -> MemoryRecord | None:
         if patch.category is not None:
             MemoryAdapter.validate_category(patch.category)
         if patch.state is not None:
@@ -321,7 +371,7 @@ class SQLiteMemoryStore(MemoryAdapter):
             params.append(patch.state)
 
         if not updates:
-            return self.get(memory_id)
+            return self._get_unlocked(memory_id)
 
         updates.append("updated_at = ?")
         params.append(_now_iso())
@@ -334,10 +384,13 @@ class SQLiteMemoryStore(MemoryAdapter):
                 params,
             )
 
-        return self.get(memory_id)
+        return self._get_unlocked(memory_id)
 
     def delete(self, memory_id: str) -> bool:
         """Delete a memory. Returns True if a row was removed."""
+        return self._locked(lambda: self._delete_unlocked(memory_id))
+
+    def _delete_unlocked(self, memory_id: str) -> bool:
         assert self._conn is not None
         with self._conn:
             cur = self._conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
@@ -345,6 +398,9 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def backup(self, destination_path: str) -> None:
         """Backup the database to a file using SQLite online backup API."""
+        return self._locked(lambda: self._backup_unlocked(destination_path))
+
+    def _backup_unlocked(self, destination_path: str) -> None:
         dest = Path(destination_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         assert self._conn is not None
@@ -356,12 +412,20 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def restore(self, source_path: str) -> None:
         """Restore the database from a backup file."""
+        return self._locked(lambda: self._restore_unlocked(source_path))
+
+    def _restore_unlocked(self, source_path: str) -> None:
         src = Path(source_path)
         if not src.exists():
             raise FileNotFoundError(f"Backup file not found: {src}")
         assert self._conn is not None
         self._conn.close()
         shutil.copy2(src, self.db_path)
+        # Copiar também arquivos WAL e SHM, se existirem, para preservar o estado transacional.
+        for suffix in ("-wal", "-shm"):
+            sidecar = src.with_suffix(src.suffix + suffix)
+            if sidecar.exists():
+                shutil.copy2(sidecar, self.db_path.with_suffix(self.db_path.suffix + suffix))
         self._connect()
         self.migrate()
 
