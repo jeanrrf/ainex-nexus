@@ -22,15 +22,6 @@ const stateConfig: Record<OrbState, { intensity: number; rotationSpeed: number; 
   error: { intensity: 3, rotationSpeed: 2.0, pulseSpeed: 6 },
 };
 
-function hasWebGLSupport(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    return !!(canvas.getContext('webgl') || canvas.getContext('webgl2'));
-  } catch {
-    return false;
-  }
-}
-
 function drawCanvas2D(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -95,66 +86,37 @@ function drawCanvas2D(
 export default function NeuralOrb({ state = 'idle' }: NeuralOrbProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [time, setTime] = useState(0);
-  const [webglAvailable, setWebglAvailable] = useState<boolean | null>(null);
   const config = stateConfig[state];
   const color = stateColors[state];
 
   useEffect(() => {
-    setWebglAvailable(hasWebGLSupport());
-  }, []);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-  useEffect(() => {
-    if (webglAvailable === false) {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      let animationId: number;
-      const draw = () => {
-        const rect = canvas.parentElement!;
-        canvas.width = rect.clientWidth;
-        canvas.height = rect.clientHeight;
-        drawCanvas2D(ctx, canvas.width, canvas.height, time, color, config);
-        animationId = requestAnimationFrame(() => {
-          setTime((t) => t + 0.016);
-          draw();
-        });
-      };
-      draw();
-      return () => cancelAnimationFrame(animationId);
-    }
-  }, [webglAvailable, time, color, config]);
-
-  if (webglAvailable === null) {
-    return (
-      <div className="absolute inset-0 w-full h-full bg-[#0a0a0a] flex items-center justify-center">
-        <div className="text-center text-slate-400 text-sm">Carregando esfera neural...</div>
-      </div>
-    );
-  }
-
-  if (webglAvailable) {
-    return (
-      <div className="absolute inset-0 w-full h-full bg-[#0a0a0a] flex items-center justify-center">
-        <canvas
-          ref={canvasRef}
-          className="w-full h-full"
-          style={{ display: 'block' }}
-        />
-      </div>
-    );
-  }
+    let animationId: number;
+    const draw = () => {
+      const rect = canvas.parentElement!;
+      canvas.width = rect.clientWidth;
+      canvas.height = rect.clientHeight;
+      drawCanvas2D(ctx, canvas.width, canvas.height, time, color, config);
+      animationId = requestAnimationFrame(() => {
+        setTime((t) => t + 0.016);
+        draw();
+      });
+    };
+    draw();
+    return () => cancelAnimationFrame(animationId);
+  }, [time, color, config]);
 
   return (
-    <div className="absolute inset-0 w-full h-full bg-[#0a0a0a] flex items-center justify-center text-red-400">
-      <div className="text-center">
-        <div className="w-16 h-16 rounded-full border-4 border-red-500/30 mb-4 flex items-center justify-center mx-auto">
-          <span className="text-2xl">⚠️</span>
-        </div>
-        <h3 className="text-sm font-medium text-white mb-1">WebGL indisponível</h3>
-        <p className="text-xs text-slate-500">Não foi possível inicializar WebGL neste navegador.</p>
-      </div>
+    <div className="absolute inset-0 w-full h-full bg-[#0a0a0a] flex items-center justify-center">
+      <canvas
+        ref={canvasRef}
+        className="w-full h-full"
+        style={{ display: 'block' }}
+      />
     </div>
   );
 }
