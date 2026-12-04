@@ -36,3 +36,12 @@ poc/mission-008-memory/backups/*.db-*
 *.sqlite3
 *.sqlite-*
 
+# Logs de build do Tauri
+desktop/ainex-local/src-tauri/build_output.txt
+
+# Dados locais do banco de memória (gerados em runtime)
+core/ainex-core/data/
+
+# Pacote Python instalado em modo editável
+core/ainex-core/src/*.egg-info/
+

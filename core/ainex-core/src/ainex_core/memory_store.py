@@ -171,7 +171,7 @@ class SQLiteMemoryStore(MemoryAdapter):
 
     def get(self, memory_id: str) -> MemoryRecord | None:
         """Retrieve a memory by its id."""
-        return self._locked(self._get_unlocked(memory_id))
+        return self._locked(lambda: self._get_unlocked(memory_id))
 
     def _get_unlocked(self, memory_id: str) -> MemoryRecord | None:
         cur = self._require_conn().execute(
