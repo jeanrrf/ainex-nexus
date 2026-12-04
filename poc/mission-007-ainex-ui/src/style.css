@@ -846,3 +846,752 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent-bright);
   border-radius: 10px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
+
+/* Neural orb home and its existing utility views. */
+html,
+body {
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100%;
+  overflow: hidden;
+  color: #e6f4ff;
+  background:
+    radial-gradient(ellipse at 50% 47%, rgba(3, 32, 90, .54), transparent 40%),
+    radial-gradient(ellipse at 50% 100%, rgba(13, 30, 91, .35), transparent 48%),
+    #020713;
+}
+
+.ainex-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: 76px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 520px;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.orb-topbar {
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 clamp(22px, 4vw, 64px);
+}
+
+.orb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: #f3f8ff;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: .015em;
+  text-decoration: none;
+}
+
+.orb-brand strong {
+  color: #28c5ff;
+  font-weight: 500;
+}
+
+.orb-brand-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  color: #50dcff;
+  font-size: 37px;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 0 16px rgba(0, 162, 255, .9);
+  transform: skew(-9deg);
+}
+
+.drawer-toggle {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 12px;
+  color: #d7edff;
+  background: transparent;
+  cursor: pointer;
+}
+
+.drawer-toggle:hover,
+.drawer-close:hover {
+  background: rgba(99, 174, 255, .1);
+}
+
+.drawer-toggle span {
+  width: 25px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 0 8px rgba(65, 183, 255, .42);
+}
+
+.orb-workspace {
+  position: relative;
+  min-height: 0;
+}
+
+.orb-stage {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  justify-items: center;
+}
+
+#neural-orb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.orb-state {
+  position: absolute;
+  z-index: 1;
+  right: 18px;
+  bottom: clamp(118px, 15vh, 150px);
+  left: 18px;
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.orb-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #61758f;
+  box-shadow: 0 0 12px rgba(32, 137, 255, .25);
+}
+
+.orb-state-dot[data-state="connected"],
+.orb-state-dot[data-state="listening"],
+.orb-state-dot[data-state="thinking"],
+.orb-state-dot[data-state="speaking"] {
+  background: #53dfff;
+  box-shadow: 0 0 14px rgba(43, 205, 255, .8);
+}
+
+.orb-state-dot[data-state="error"] {
+  background: #ff607e;
+  box-shadow: 0 0 14px rgba(255, 64, 105, .72);
+}
+
+.orb-state h1 {
+  margin: 0;
+  color: #f4f8ff;
+  font-size: clamp(18px, 2vw, 25px);
+  font-weight: 500;
+  letter-spacing: .005em;
+}
+
+.orb-state p {
+  margin: 0;
+  color: #879bb7;
+  font-size: clamp(13px, 1.4vw, 16px);
+  letter-spacing: .01em;
+}
+
+.voice-actions {
+  position: absolute;
+  z-index: 2;
+  right: 16px;
+  bottom: clamp(14px, 3vh, 26px);
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.voice-actions-main {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.ainex-shell .mic-button.fixed {
+  position: static;
+  display: inline-flex;
+  width: auto;
+  min-width: 0;
+  height: 52px;
+  padding: 0 20px;
+  border: 1px solid rgba(43, 183, 255, .48);
+  border-radius: 999px;
+  color: #f4fbff;
+  background: linear-gradient(110deg, #0879ce, #1545bc 70%, #4634bd);
+  box-shadow: 0 0 28px rgba(16, 125, 255, .22), inset 0 0 16px rgba(56, 194, 255, .14);
+  font-size: 14px;
+  font-weight: 600;
+  transition: filter .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+.ainex-shell .mic-button.fixed:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.13);
+  box-shadow: 0 0 34px rgba(16, 157, 255, .32);
+}
+
+.ainex-shell .mic-button.fixed svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.ainex-shell .mic-button.fixed span {
+  display: inline;
+}
+
+.ainex-shell .mic-button.fixed.connecting,
+.ainex-shell .mic-button.fixed.conversando,
+.ainex-shell .mic-button.fixed.encerrar,
+.ainex-shell .mic-button.fixed.erro {
+  color: #fff;
+  background: linear-gradient(110deg, #0879ce, #1545bc 70%, #4634bd);
+}
+
+.ainex-shell #end-session {
+  height: 42px;
+  padding: 0 13px;
+  border-color: rgba(130, 157, 196, .2);
+  border-radius: 999px;
+  color: #a8bbd4;
+  background: rgba(5, 14, 31, .75);
+  font-size: 12px;
+}
+
+.ainex-shell #end-session:disabled {
+  display: none;
+}
+
+.ainex-shell .reconnect-button {
+  height: 42px;
+  padding: 0 14px;
+}
+
+.orb-audio-levels {
+  width: min(260px, 70vw);
+}
+
+.orb-audio-levels .audio-levels {
+  display: flex;
+  gap: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.orb-audio-levels .audio-level {
+  gap: 5px;
+}
+
+.orb-audio-levels .audio-level-label {
+  color: #6b81a2;
+  font-size: 8px;
+  letter-spacing: .12em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.orb-audio-levels .audio-level-bar {
+  height: 3px;
+  background: rgba(76, 131, 197, .2);
+}
+
+.orb-audio-levels .audio-level-fill {
+  background: linear-gradient(90deg, #14cfff, #5688ff, #ac56ff);
+  box-shadow: 0 0 9px rgba(24, 178, 255, .6);
+}
+
+.orb-error {
+  position: absolute;
+  z-index: 3;
+  right: 20px;
+  bottom: 12px;
+  left: 20px;
+  color: #ff8ea2;
+  font-size: 13px;
+  text-align: center;
+}
+
+.drawer-layer:not([hidden]) {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+}
+
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: rgba(0, 4, 14, .64);
+  cursor: default;
+  backdrop-filter: blur(5px);
+}
+
+.navigation-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  width: min(370px, 91vw);
+  height: 100%;
+  flex-direction: column;
+  padding: 28px 24px 20px;
+  border-left: 1px solid rgba(102, 166, 230, .17);
+  color: #e6f4ff;
+  background:
+    radial-gradient(ellipse at 100% 0, rgba(20, 93, 179, .2), transparent 46%),
+    #050c1b;
+  box-shadow: -20px 0 70px rgba(0, 0, 0, .35);
+}
+
+.drawer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  color: #6684a9;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+
+.drawer-close {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  color: #b6cce4;
+  background: transparent;
+  font-size: 25px;
+  cursor: pointer;
+}
+
+.drawer-nav,
+.drawer-tools {
+  display: grid;
+  gap: 4px;
+}
+
+.drawer-nav button,
+.drawer-tools button {
+  display: flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #c3d3e8;
+  background: transparent;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drawer-nav button:hover,
+.drawer-tools button:hover {
+  border-color: rgba(67, 151, 231, .16);
+  color: #f2f8ff;
+  background: rgba(32, 101, 172, .13);
+}
+
+.drawer-nav button[aria-current="page"] {
+  border-color: rgba(58, 187, 255, .16);
+  color: #eaf9ff;
+  background: linear-gradient(90deg, rgba(13, 107, 191, .24), rgba(50, 67, 160, .13));
+}
+
+.drawer-nav small {
+  color: #6d819e;
+  font-size: 9px;
+}
+
+.drawer-tools {
+  margin-top: 18px;
+  padding-top: 13px;
+  border-top: 1px solid rgba(121, 155, 201, .14);
+}
+
+.drawer-tools button {
+  min-height: 36px;
+  color: #8fa7c5;
+  font-size: 12px;
+}
+
+.drawer-notice {
+  margin: 14px 2px 0;
+  padding: 12px;
+  border-left: 2px solid #42bdf1;
+  color: #9fb6d3;
+  background: rgba(22, 111, 168, .12);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.drawer-local-note {
+  margin: auto 2px 0;
+  color: #60728e;
+  font-size: 10px;
+  letter-spacing: .12em;
+}
+
+.drawer-local-note span {
+  color: #2bbdff;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.legacy-app-shell.utility-mode[hidden] {
+  display: none !important;
+}
+
+.legacy-app-shell.utility-mode {
+  position: fixed;
+  z-index: 8;
+  inset: 0;
+  display: flex;
+  width: 100%;
+  min-height: 100%;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding: 20px clamp(14px, 4vw, 52px);
+  overflow: auto;
+  color: #e6f4ff;
+  background:
+    radial-gradient(ellipse at 50% 0, rgba(10, 48, 113, .3), transparent 55%),
+    #030916;
+}
+
+.legacy-app-shell.utility-mode .topbar {
+  width: min(1080px, 100%);
+  height: 44px;
+  flex: 0 0 auto;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.legacy-app-shell.utility-mode .topbar .brand,
+.legacy-app-shell.utility-mode .topbar-meta {
+  display: none;
+}
+
+.return-to-orb {
+  padding: 8px 0;
+  border: 0;
+  color: #72cfff;
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.legacy-app-shell.utility-mode .workspace {
+  display: block;
+  width: min(1080px, 100%);
+  min-height: 0;
+  flex: 1;
+  margin: 0 auto;
+}
+
+.legacy-app-shell.utility-mode .conversation-panel {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(119, 161, 210, .17);
+  border-radius: 14px;
+  color: #deebfb;
+  background: rgba(7, 16, 34, .82);
+}
+
+.legacy-app-shell.utility-mode .hidden {
+  display: none !important;
+}
+
+.legacy-app-shell.utility-mode #error-message {
+  margin-left: auto;
+  color: #ff8ea2;
+  font-size: 12px;
+}
+
+.legacy-app-shell.utility-mode .conversation-heading {
+  min-height: 58px;
+  padding: 12px 20px;
+  border-bottom: 1px solid rgba(119, 161, 210, .15);
+}
+
+.legacy-app-shell.utility-mode .conversation-heading h1,
+.legacy-app-shell.utility-mode .settings-panel h3,
+.legacy-app-shell.utility-mode .memory-panel h3 {
+  color: #e9f4ff;
+  font-size: 18px;
+}
+
+.legacy-app-shell.utility-mode .heading-description,
+.legacy-app-shell.utility-mode .memory-subtitle {
+  color: #8299b8;
+  font-size: 12px;
+}
+
+.legacy-app-shell.utility-mode .panel-tabs,
+.legacy-app-shell.utility-mode .session-rail,
+.legacy-app-shell.utility-mode .footer,
+.legacy-app-shell.utility-mode .session-banner,
+.legacy-app-shell.utility-mode .audio-levels {
+  display: none;
+}
+
+.legacy-app-shell.utility-mode .conversation {
+  min-height: 0;
+  flex: 1;
+  padding: 18px;
+  color: #deebfb;
+  background: transparent;
+}
+
+.legacy-app-shell.utility-mode .message {
+  max-width: min(78%, 680px);
+}
+
+.legacy-app-shell.utility-mode .message-text,
+.legacy-app-shell.utility-mode .memory-content,
+.legacy-app-shell.utility-mode .memory-delete-confirm p {
+  color: #e1edfc;
+}
+
+.legacy-app-shell.utility-mode .message-assistant .message-text,
+.legacy-app-shell.utility-mode .memory-item,
+.legacy-app-shell.utility-mode .memory-form,
+.legacy-app-shell.utility-mode .settings-group {
+  border-color: rgba(121, 161, 211, .16);
+  color: #e1edfc;
+  background: rgba(12, 25, 48, .85);
+}
+
+.legacy-app-shell.utility-mode .message-user .message-text {
+  color: #fff;
+  background: #155eb8;
+}
+
+.legacy-app-shell.utility-mode .composer {
+  padding: 12px 18px;
+  border-top: 1px solid rgba(119, 161, 210, .15);
+  background: rgba(5, 12, 26, .72);
+}
+
+.legacy-app-shell.utility-mode .composer-note,
+.legacy-app-shell.utility-mode .composer-actions,
+.legacy-app-shell.utility-mode .settings-group:first-of-type {
+  display: none;
+}
+
+.legacy-app-shell.utility-mode .text-composer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.legacy-app-shell.utility-mode .text-input-wrapper,
+.legacy-app-shell.utility-mode .memory-search input,
+.legacy-app-shell.utility-mode .memory-form-group select,
+.legacy-app-shell.utility-mode .memory-form-group input,
+.legacy-app-shell.utility-mode .memory-form-group textarea,
+.legacy-app-shell.utility-mode .setting-row select,
+.legacy-app-shell.utility-mode .setting-row input,
+.legacy-app-shell.utility-mode .device-select {
+  border-color: rgba(121, 161, 211, .25);
+  color: #e1edfc;
+  background: #09162b;
+}
+
+.legacy-app-shell.utility-mode .text-input,
+.legacy-app-shell.utility-mode .text-input::placeholder,
+.legacy-app-shell.utility-mode .memory-search input::placeholder {
+  color: #91a8c6;
+}
+
+.legacy-app-shell.utility-mode .text-send-button,
+.legacy-app-shell.utility-mode .memory-button,
+.legacy-app-shell.utility-mode .memory-form-actions button:last-child {
+  color: #fff;
+  background: #126fc1;
+}
+
+.legacy-app-shell.utility-mode .panel,
+.legacy-app-shell.utility-mode .settings-panel,
+.legacy-app-shell.utility-mode .memory-panel {
+  min-height: 0;
+  flex: 1;
+  padding: 22px;
+  overflow-y: auto;
+  border: 0;
+  color: #dceaff;
+  background: transparent;
+}
+
+.legacy-app-shell.utility-mode .panel-content,
+.legacy-app-shell.utility-mode .setting-row label,
+.legacy-app-shell.utility-mode .setting-row span,
+.legacy-app-shell.utility-mode .settings-group h4,
+.legacy-app-shell.utility-mode .memory-item-meta,
+.legacy-app-shell.utility-mode .memory-form h4,
+.legacy-app-shell.utility-mode .memory-form-group label {
+  color: #94a9c5;
+}
+
+.legacy-app-shell.utility-mode #audio-devices-card {
+  margin-top: 14px;
+  padding: 14px;
+  border-color: rgba(121, 161, 211, .16);
+  color: #dceaff;
+  background: rgba(12, 25, 48, .85);
+}
+
+.legacy-app-shell.utility-mode #audio-devices-card .device-label,
+.legacy-app-shell.utility-mode #audio-devices-card .toggle-label span {
+  color: #c5d6eb;
+  font-size: 12px;
+}
+
+.legacy-app-shell.utility-mode .device-select {
+  padding: 9px 10px;
+  font-size: 12px;
+}
+
+.legacy-app-shell.utility-mode .device-select option {
+  color: #e1edfc;
+  background: #09162b;
+}
+
+.legacy-app-shell.utility-mode .return-button,
+.legacy-app-shell.utility-mode .quiet-button {
+  border-color: rgba(121, 161, 211, .2);
+  color: #b4c9e2;
+  background: rgba(12, 25, 48, .8);
+}
+
+.legacy-app-shell.utility-mode .memory-filter,
+.legacy-app-shell.utility-mode .memory-action,
+.legacy-app-shell.utility-mode .memory-form-actions button,
+.legacy-app-shell.utility-mode .memory-delete-actions button {
+  border-color: rgba(121, 161, 211, .2);
+  color: #b4c9e2;
+  background: rgba(12, 25, 48, .8);
+}
+
+.legacy-app-shell.utility-mode .memory-filter.active {
+  border-color: rgba(40, 174, 255, .45);
+  color: #e8f7ff;
+  background: rgba(12, 89, 153, .38);
+}
+
+.legacy-app-shell.utility-mode .orb-error {
+  position: static;
+  padding: 0 20px 14px;
+  text-align: left;
+}
+
+@media (max-width: 700px) {
+  .ainex-shell {
+    grid-template-rows: 64px minmax(0, 1fr);
+  }
+
+  .orb-topbar {
+    padding: 0 16px;
+  }
+
+  .orb-brand {
+    gap: 8px;
+    font-size: 16px;
+  }
+
+  .orb-brand-mark {
+    width: 35px;
+    height: 35px;
+    font-size: 31px;
+  }
+
+  .orb-stage {
+    min-height: 400px;
+  }
+
+  .orb-state {
+    bottom: 142px;
+  }
+
+  .voice-actions {
+    bottom: 14px;
+  }
+
+  .legacy-app-shell.utility-mode {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .legacy-app-shell.utility-mode .workspace {
+    width: 100%;
+  }
+
+  .legacy-app-shell.utility-mode .panel,
+  .legacy-app-shell.utility-mode .settings-panel,
+  .legacy-app-shell.utility-mode .memory-panel {
+    padding: 14px;
+  }
+}
+
+@media (max-height: 620px) {
+  .ainex-shell {
+    min-height: 0;
+  }
+
+  .orb-state {
+    bottom: 112px;
+  }
+
+  .voice-actions {
+    bottom: 8px;
+  }
+}

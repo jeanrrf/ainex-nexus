@@ -81,3 +81,11 @@ Registro das missões e alterações efetivamente concluídas na AINEX NEXUS.
 - OPERATIONS.md ✓
 - TECHNICAL_DEBT.md ✓
 - Validação ao vivo do pipeline de voz: backend iniciado com NVIDIA_API_KEY definida; health check OK (ASR Parakeet, LLM Nemotron, TTS Magpie, WebRTC); /ainex/ e /client/ acessíveis; rotas de memória funcionando. P3 resolvido.
+
+## Missão 010 — AINEX LOCAL / Neural Orb Interface
+
+- Nova tela principal imersiva com esfera neural em Canvas 2D e menu gaveta inicialmente fechado.
+- Esfera refatorada com estilo realista e futurista: paleta neon (ciano, azul elétrico e violeta), nós LED brilhantes com brilho pontual, conexões neurais dinâmicas entre nós próximos, quatro órbitas elétricas ao redor da esfera, partículas de poeira flutuantes, aura difusa de glow e anel de reflexo no chão.
+- Estados visuais derivados da máquina de estados existente e dos callbacks RTVI; níveis locais/remotos reagem aos eventos de áudio já expostos.
+- Preservados SmallWebRTC, Pipecat, controles de dispositivos, interrupção, conversa por texto, eventos e memória.
+- Módulos sem implementação identificados explicitamente no menu, sem ações simuladas.

@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — AINEX NEXUS
 
-> Mapa de arquitetura atual da AINEX NEXUS após a Missão 008-A.
+> Mapa de arquitetura atual da AINEX NEXUS após a Missão 010.
 > Representa o código existente, não intenções antigas.
 
 ## 1. Visão geral
@@ -51,11 +51,14 @@ flowchart TD
     %% Frontend internos
     RT[rtvi-adapter.js]
     SS[session-state.js]
+    ORB[neural-orb.js / Canvas 2D]
     LS[localStorage prefs]
 
     %% Fluxo
     U -->|fala| FE
     FE -->|WebRTC + RTVI| RTVI
+    SS -->|estado validado| ORB
+    RT -->|níveis de áudio| ORB
     RTVI -->|sinalização| API
     API --> PIPE
     PIPE --> IN
@@ -85,7 +88,7 @@ flowchart TD
     classDef infra fill:#fce4ec,stroke:#880e4f;
 
     class API,HEALTH,CHAT,MEM,PIPE,IN,OUT backend;
-    class FE,PG,RT,SS,LS frontend;
+    class FE,PG,RT,SS,ORB,LS frontend;
     class STT,LLM,TTS nvidia;
     class MEMSTORE,MEMDB,MEMCTX mem;
     class RTVI,WS infra;
@@ -95,7 +98,7 @@ flowchart TD
 
 | Camada | Componente | Responsabilidade |
 |---|---|---|
-| Interface | `index.html`, `main.js`, `style.css`, `rtvi-adapter.js`, `session-state.js` | UI, estados de sessão, ponte RTVI, seleção de dispositivos, métricas, chat por texto, painel de memória |
+| Interface | `index.html`, `main.js`, `style.css`, `rtvi-adapter.js`, `session-state.js`, `neural-orb.js` | UI AINEX LOCAL, esfera Canvas 2D independente, estados de sessão, ponte RTVI, seleção de dispositivos, chat por texto, eventos e memória |
 | Transporte | SmallWebRTC + RTVI | Sinalização WebRTC, canais de áudio e eventos RTVI (transcrição, TTS, latência) |
 | Backend | `bot.py` (FastAPI) | `/health`, `/chat/text`, montagem estática `/ainex/` e `/client/`, pipeline Pipecat |
 | Pipeline de voz | `bot.py` (Pipecat) | VAD (Silero) → ASR (Parakeet) → LLM (Nemotron) → TTS (Magpie) → saída áudio |
@@ -117,7 +120,30 @@ flowchart TD
 10. Áudio sai via `transport.output()` → reproduzido no navegador.
 11. `LatencyProcessor` em cada estágio envia métricas via RTVI para o frontend.
 
-## 5. Endpoints
+## 5. Interface Neural Orb (Missão 010)
+
+`neural-orb.js` controla apenas o Canvas e recebe `setState`, `setInputLevel` e
+`setOutputLevel`; não acessa RTVI nem a sessão de voz. `main.js` traduz os
+estados de sessão existentes e encaminha os níveis emitidos pelos callbacks
+registrados no `rtvi-adapter.js`.
+
+| Estado visual | Fonte existente | Comportamento |
+|---|---|---|
+| IDLE | `idle`, `connecting`, `connected`, `closed` da sessão | Movimento e brilho discretos; `connected` aparece como “Pronta para ouvir”, sem afirmar captação de voz antes do VAD. |
+| LISTENING | `user-started-speaking` / `vad-user-started-speaking` → `listening`; `onLocalAudioLevel` | Movimento ampliado, reatividade ao nível de áudio local. |
+| PROCESSING | `user-stopped-speaking`, `bot-llm-started` / `bot-llm-stopped` → `thinking` | Brilho e atividade intensificados. |
+| SPEAKING | `bot-started-speaking` / `bot-tts-started` → `speaking`; `onRemoteAudioLevel` | Pulsação reativa ao nível remoto quando disponível. |
+| ERROR | `onError`, `onDeviceError` e estado de erro do transporte | Paleta de falha; a tela não indica atividade de voz funcional. |
+
+O mapa reutiliza apenas callbacks e transições já presentes na sessão RTVI.
+Não adiciona nem presume novos eventos. A seleção de microfone e a sessão
+continuam explícitas: abrir a interface não pede permissão nem envia áudio.
+
+Canvas limitado a 92 pontos de rede, 72 partículas de fundo e `devicePixelRatio`
+máximo de 1,5. `ResizeObserver`, `visibilitychange`, `prefers-reduced-motion` e
+`pagehide` controlam redimensionamento, pausa e encerramento do ciclo gráfico.
+
+## 6. Endpoints
 
 | Método | Caminho | Descrição |
 |---|---|---|
@@ -135,7 +161,7 @@ flowchart TD
 | GET/WS | `/client/` | Playground original (Pipecat prebuilt UI) |
 | GET | `/ainex/*` | Interface AINEX (estática, servida via StaticFiles) |
 
-## 6. Configurações fixas
+## 7. Configurações fixas
 
 - **Host/porta:** `127.0.0.1:7860` (loopback apenas)
 - **ASR:** Parakeet 1.1B RNNT Multilingual (pt-BR)
@@ -145,7 +171,7 @@ flowchart TD
 - **Memória:** SQLite WAL + FTS5, 4 categorias, 4 estados, limite 5 registros por contexto LLM
 - **Credenciais:** `NVIDIA_API_KEY` via variável de ambiente, nunca exposta ao frontend nem logada
 
-## 7. Decisões arquiteturais
+## 8. Decisões arquiteturais
 
 - **Local-first:** processamento e persistência ocorrem na máquina do usuário; apenas inferência de IA sai para a NVIDIA.
 - **Pipecat mantido:** não substituído por outro framework de voz.
@@ -153,7 +179,7 @@ flowchart TD
 - **Sem Docker para runtime:** Docker/WSL2 foram validados na Missão 003 mas não são usados pelo runtime atual.
 - **Nenhum TypeScript migrado:** frontend permanece em JavaScript vanilla + esbuild.
 
-## 8. Limites atuais
+## 9. Limites atuais
 
 - Não há autenticação/autorização (contexto local único).
 - Não há persistência de áudio ou transcrições.

@@ -8,7 +8,7 @@ AINEX NEXUS é uma assistente pessoal desktop para Windows 11, construída do ze
 
 ## Arquitetura
 
-- **Interface web:** HTML/CSS/JS servido pelo backend FastAPI em `http://127.0.0.1:7860/ainex/`
+- **Interface web:** HTML/CSS/JS servido pelo backend FastAPI em `http://127.0.0.1:7860/ainex/`; tela AINEX LOCAL centrada em esfera neural Canvas 2D
 - **Camada de sessão:** Máquina de estados (IDLE → CONNECTING → CONNECTED → LISTENING → THINKING → SPEAKING → ERROR → CLOSED)
 - **Transporte WebRTC:** SmallWebRTC com RTVI
 - **Backend Python:** FastAPI + Pipecat 1.12.0
@@ -111,6 +111,7 @@ npm test
 | Documento | Local | Conteúdo |
 |---|---|---|
 | Arquitetura | docs/ARCHITECTURE.md | Mapa Mermaid, camadas, fluxos, endpoints |
+| Missão 010 | docs/MISSION-010-NEURAL-ORB-REPORT.md | Implementação visual, estados, validação e limitações |
 | Inventário de módulos | docs/MODULE_INVENTORY.md | Classificação ESSENCIAL/ÚTIL/REDUNDANTE/… |
 | Problemas encontrados | docs/PROBLEMS_FOUND.md | Problemas, gravidade, correções |
 | Desenvolvimento | DEVELOPMENT.md | Ambiente, lint, type-check, testes, build |

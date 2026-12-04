@@ -1,10 +1,15 @@
-# AINEX NEXUS — interface de voz
+# AINEX LOCAL — Neural Orb Interface
 
-UI própria da Missão 007 para a POC Pipecat existente. O Playground continua disponível em `/client/`; a interface AINEX é servida em `/ainex/`.
+Interface desktop local da Missão 010 sobre a POC Pipecat existente. A tela
+principal apresenta a esfera neural em Canvas 2D; o Playground continua
+disponível em `/client/` e a interface AINEX permanece servida em `/ainex/`.
 
 ## Arquitetura e integração
 
-- `public/index.html`, `src/main.js` e `src/style.css` formam uma interface web estática, responsiva, sem histórico persistente ou conexão automática.
+- `public/index.html`, `src/main.js` e `src/style.css` formam a interface web estática e responsiva. A esfera é renderizada separadamente em `src/neural-orb.js`, sem acesso ao pipeline de áudio.
+- `src/session-state.js` mapeia somente estados existentes: `listening` para entrada VAD, `thinking` para processamento do turno, `speaking` para fala da AINEX e `error` para falhas reais. Estados de sessão ociosa/conectada mantêm a esfera em `idle`.
+- Os níveis `onLocalAudioLevel` e `onRemoteAudioLevel` já expostos pelo adapter controlam a reatividade de entrada e saída, respectivamente. `prefers-reduced-motion` desativa a animação contínua.
+- O menu lateral reutiliza as telas atuais de configurações, eventos e memória. Aplicações, janelas, arquivos, navegador, sistema e segurança permanecem identificados como não implementados; não executam ações.
 - `src/rtvi-adapter.js` isola a UI do cliente RTVI e do transporte SmallWebRTC. A criação da sessão usa o endpoint existente `/start`; o transporte oficial resolve o `sessionId` para `POST /sessions/{session_id}/api/offer`. Eventos RTVI alimentam estados, transcrições intermediárias/finais e texto da resposta falada.
 - `poc/mission-005-pipecat-voice/bot.py` acrescenta somente a montagem estática `/ainex`, sem alterar a pipeline existente, seus serviços, o health check ou `/client/`.
 - O navegador conversa apenas com a origem local. A chave NVIDIA não é enviada nem incluída no frontend. Se o usuário iniciar uma conversa, o backend mantém seu fluxo e serviços atuais, que podem gerar custos conforme o uso e o contrato vigente.
@@ -49,8 +54,12 @@ Na sessão coordenadora, os logs antigos foram preservados, o PID 19724 de `bot.
 - Uma sessão de voz usa os serviços existentes no backend e pode ter custo variável de ASR/TTS/LLM. Preços e limites vigentes não foram consultados nem estimados.
 - Alterações futuras no mount de `bot.py` exigem uma nova inicialização do backend; o módulo Python não é recarregado automaticamente.
 
-## Evidências e próxima fase
+## Validação e limites
 
-Verificações automatizadas: testes de estados RTVI, testes FastAPI para `/ainex/` e assets estáticos, preservação de `/health`, build esbuild e `/client/`. A observação no navegador em `7860/ainex/` verificou layout e controles sem clicar em conectar.
+O build esbuild e a suíte Node verificam o frontend; testes FastAPI existentes
+cobrem `/ainex/`, assets estáticos, `/health` e `/client/`. Esses testes não
+substituem sessão WebRTC, uso de microfone ou validação NVIDIA ao vivo.
 
-Próxima fase proposta: com a UI disponível, o usuário inicia o primeiro teste real de voz e valida permissão, estados, transcrição parcial/final, resposta falada, encerramento, falhas e reconexão. Registrar somente resultados sanitizados no ledger; não armazenar áudio ou conteúdo pessoal.
+Endereço local: `http://127.0.0.1:7860/ainex/`. A permissão do microfone só
+é solicitada após ação explícita no botão de voz. O teste funcional de voz deve
+ser realizado pelo proprietário; esta documentação não indica homologação.

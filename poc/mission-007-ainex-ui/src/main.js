@@ -1,6 +1,7 @@
 import "./style.css";
 import { AinexVoiceSession } from "./rtvi-adapter.js";
-import { SESSION_STATES } from "./session-state.js";
+import { createNeuralOrb } from "./neural-orb.js";
+import { orbStateFromSession, SESSION_STATES } from "./session-state.js";
 
 const session = new AinexVoiceSession();
 // Expose for debugging
@@ -19,6 +20,21 @@ const elements = {
   statusIndicator: document.querySelector("#status-indicator"),
   statusLabel: document.querySelector("#status-label"),
   voiceCore: document.querySelector("#voice-core"),
+  orbCanvas: document.querySelector("#neural-orb"),
+  orbStage: document.querySelector("#orb-stage"),
+  orbStateLabel: document.querySelector("#orb-state-label"),
+  orbStateDetail: document.querySelector("#orb-state-detail"),
+  orbError: document.querySelector("#orb-error"),
+  orbActions: document.querySelector(".voice-actions-main"),
+  orbAudioLevels: document.querySelector("#orb-audio-levels"),
+  orbShell: document.querySelector("#ainex-shell"),
+  legacyShell: document.querySelector("#legacy-app-shell"),
+  drawerToggle: document.querySelector("#drawer-toggle"),
+  drawerLayer: document.querySelector("#drawer-layer"),
+  drawer: document.querySelector("#navigation-drawer"),
+  drawerClose: document.querySelector("#drawer-close"),
+  drawerNotice: document.querySelector("#drawer-notice"),
+  returnToOrb: document.querySelector("#return-to-orb"),
 
   // Audio device controls
   micSelect: document.querySelector("#mic-select"),
@@ -73,14 +89,14 @@ const elements = {
 };
 
 const copyByState = {
-  idle: ["Sessão encerrada", "Inicie quando estiver pronto", "Em espera", "Inicie a conversa para conectar seu microfone."],
-  connecting: ["Conectando", "Aguardando conexão WebRTC", "Conectando", "Estabelecendo uma conexão segura de mídia."],
-  connected: ["Conectada", "Pronta para conversar", "Conectada", "AINEX está pronta para ouvir você."],
+  idle: ["Microfone desligado", "Ative a voz quando quiser conversar", "Pronta para começar", "Toque no microfone para solicitar acesso e iniciar."],
+  connecting: ["Conectando", "Estabelecendo conexão WebRTC", "Conectando", "Aguardando a sessão de voz."],
+  connected: ["Conectada", "Aguardando sua fala", "Pronta para ouvir", "O microfone está ativo nesta sessão."],
   listening: ["Escutando", "Sua fala está sendo captada", "Escutando", "Pode falar. AINEX está ouvindo."],
-  thinking: ["Pensando", "Processando sua fala", "Pensando", "Sua mensagem foi recebida."],
-  speaking: ["Respondendo", "AINEX está falando", "Respondendo", "A resposta está sendo reproduzida."],
-  error: ["Falha na conexão", "Confira o acesso ao microfone e tente novamente", "Não foi possível conectar", "Verifique a permissão do microfone e a disponibilidade do servidor."],
-  closed: ["Sessão encerrada", "O microfone está desligado", "Em espera", "A conversa foi encerrada."],
+  thinking: ["Processando", "Sua fala foi recebida", "Processando sua fala", "Aguardando a resposta do pipeline."],
+  speaking: ["Respondendo", "AINEX está falando", "AINEX está respondendo", "A resposta de voz está sendo reproduzida."],
+  error: ["Falha na conexão", "Confira o acesso ao microfone e tente novamente", "Falha na conexão", "Verifique a permissão do microfone e a disponibilidade do servidor."],
+  closed: ["Microfone desligado", "A conversa foi encerrada", "Sessão encerrada", "Ative a voz quando quiser conversar."],
 };
 
 let assistantMessage = null;
@@ -89,15 +105,23 @@ const messageSequence = { value: 0 };
 let activePanel = "conversation";
 let memoryRequestSequence = 0;
 let memorySearchDebounce = null;
+const orb = createNeuralOrb(elements.orbCanvas);
 
 function renderState(state) {
   const [label, detail, railState, railDescription] = copyByState[state] ?? copyByState.error;
   elements.statusIndicator.dataset.state = state;
-  elements.voiceCore.dataset.state = state;
+  elements.orbStage.dataset.state = state;
+  elements.voiceCore?.setAttribute("data-state", state);
   elements.statusLabel.textContent = label;
   elements.statusDetail.textContent = detail;
+  elements.orbStateLabel.textContent = railState;
+  elements.orbStateDetail.textContent = railDescription;
   elements.railState.textContent = railState;
   elements.railDescription.textContent = railDescription;
+  elements.legacyShell.dataset.sessionState = state;
+  elements.statusIndicator.setAttribute("aria-label", railState);
+  elements.orbStage.setAttribute("aria-label", railState);
+  orb.setState(orbStateFromSession(state));
   elements.start.disabled = state === SESSION_STATES.CONNECTING;
   elements.end.disabled = [SESSION_STATES.IDLE, SESSION_STATES.CLOSED].includes(state);
   // Botão principal sempre visível, nunca desaparece
@@ -187,11 +211,15 @@ function handleAssistantText({ text }) {
 function showError(message) {
   elements.error.textContent = message;
   elements.error.hidden = false;
+  elements.orbError.textContent = message;
+  elements.orbError.hidden = false;
 }
 
 function clearError() {
   elements.error.textContent = "";
   elements.error.hidden = true;
+  elements.orbError.textContent = "";
+  elements.orbError.hidden = true;
 }
 
 function updateMicSelect(mics) {
@@ -553,29 +581,110 @@ function initMemoryControls() {
 }
 
 function setActivePanel(panel) {
+  const panels = ["conversation", "events", "settings", "memory"];
+  if (!panels.includes(panel)) return;
   activePanel = panel;
   elements.panelTabs.forEach(tab => {
     tab.classList.toggle("active", tab.dataset.panel === panel);
   });
-  // Exibe/oculta painéis (usa classe CSS .hidden, não atributo HTML)
   const isConversation = panel === "conversation";
   elements.eventsPanel.classList.toggle("hidden", panel !== "events");
   elements.settingsPanel.classList.toggle("hidden", panel !== "settings");
   elements.memoryPanel.classList.toggle("hidden", panel !== "memory");
-  // O painel de conversa (#conversation) não tem classe .panel, usa hidden direto
   elements.conversation.classList.toggle("hidden", !isConversation);
-  // Carregar memórias quando a aba Memória for aberta
+  document.querySelector(".conversation-heading")?.classList.toggle("hidden", !isConversation);
+  document.querySelector(".composer")?.classList.toggle("hidden", !isConversation);
+  elements.legacyShell.dataset.activePanel = panel;
+  elements.legacyShell.hidden = false;
+  elements.legacyShell.classList.add("utility-mode");
+  elements.orbShell.hidden = true;
+  closeDrawer(false);
+  elements.returnToOrb.focus();
   if (panel === "memory") {
     refreshMemories();
   }
 }
 
-// Expor globalmente para os botões onclick="setActivePanel('...')" no HTML
 window.setActivePanel = setActivePanel;
+
+function returnToOrb() {
+  elements.legacyShell.hidden = true;
+  elements.legacyShell.classList.remove("utility-mode");
+  elements.orbShell.hidden = false;
+  closeDrawer();
+}
+
+function setDrawerOpen(open, restoreFocus = true) {
+  elements.drawerLayer.hidden = !open;
+  elements.drawer.setAttribute("aria-hidden", String(!open));
+  elements.drawer.inert = !open;
+  elements.drawerToggle.setAttribute("aria-expanded", String(open));
+  elements.drawerToggle.setAttribute("aria-label", open ? "Fechar menu" : "Abrir menu");
+  if (open) elements.drawerClose.focus();
+  else if (restoreFocus) elements.drawerToggle.focus();
+}
+
+function closeDrawer(restoreFocus = true) {
+  if (!elements.drawerLayer.hidden) setDrawerOpen(false, restoreFocus);
+}
+
+function selectDrawerView(view, label) {
+  elements.drawerNotice.hidden = true;
+  elements.drawerNotice.textContent = "";
+  if (view === "assistant") {
+    returnToOrb();
+    return;
+  }
+  if (view === "settings") {
+    setActivePanel("settings");
+    return;
+  }
+  if (view === "audit") {
+    setActivePanel("events");
+    return;
+  }
+  if (view === "memory") {
+    setActivePanel("memory");
+    return;
+  }
+  if (view === "text") {
+    setActivePanel("conversation");
+    return;
+  }
+
+  elements.drawerNotice.textContent = `${label} ainda não implementado. Nenhuma ação foi executada.`;
+  elements.drawerNotice.hidden = false;
+}
+
+function initializeOrbInterface() {
+  elements.orbActions.append(elements.start, elements.end, elements.reconnect);
+  elements.orbAudioLevels.append(document.querySelector(".audio-levels"));
+  elements.settingsPanel.append(document.querySelector("#audio-devices-card"));
+  elements.legacyShell.querySelector(".topbar").append(elements.error);
+
+  elements.drawerToggle.addEventListener("click", () => {
+    setDrawerOpen(elements.drawerLayer.hidden);
+  });
+  elements.drawerClose.addEventListener("click", closeDrawer);
+  elements.drawerLayer.querySelector(".drawer-scrim").addEventListener("click", closeDrawer);
+  elements.returnToOrb.addEventListener("click", returnToOrb);
+  elements.drawer.querySelectorAll("[data-drawer-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      selectDrawerView(button.dataset.drawerView, button.querySelector("span")?.textContent ?? button.textContent.trim());
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !elements.drawerLayer.hidden) closeDrawer();
+  });
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) orb.destroy();
+  });
+}
 
 function updateAudioLevel(element, level) {
   if (!element) return;
-  element.style.width = `${Math.min(100, level * 100)}%`;
+  const normalizedLevel = Math.min(1, Math.max(0, Number(level) || 0));
+  element.style.width = `${normalizedLevel * 100}%`;
 }
 
 const STORAGE_KEYS = {
@@ -875,8 +984,14 @@ session.addEventListener("bot-interrupted", () => {
     assistantMessage = null;
   }
 });
-session.addEventListener("local-audio-level", ({ detail }) => updateAudioLevel(elements.localAudioLevel, detail.level));
-session.addEventListener("remote-audio-level", ({ detail }) => updateAudioLevel(elements.remoteAudioLevel, detail.level));
+session.addEventListener("local-audio-level", ({ detail }) => {
+  updateAudioLevel(elements.localAudioLevel, detail.level);
+  orb.setInputLevel(detail.level);
+});
+session.addEventListener("remote-audio-level", ({ detail }) => {
+  updateAudioLevel(elements.remoteAudioLevel, detail.level);
+  orb.setOutputLevel(detail.level);
+});
 
 session.addEventListener("state", ({ detail }) => {
   // Quando a sessão volta para conectada/escuta após a fala do assistente,
@@ -967,4 +1082,5 @@ initMemoryControls();
 
 clearEvents();
 
+initializeOrbInterface();
 renderState(SESSION_STATES.IDLE);
