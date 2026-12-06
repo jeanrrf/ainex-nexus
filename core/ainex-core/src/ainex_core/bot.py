@@ -49,6 +49,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIObserver, RTVIProcessor
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.runner.run import main
 from pipecat.runner.utils import create_transport
 from pipecat.services.nvidia.llm import NvidiaLLMService
@@ -61,8 +62,8 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.turns.user_start.vad_user_turn_start_strategy import (
     VADUserTurnStartStrategy,
 )
-from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
-    SpeechTimeoutUserTurnStopStrategy,
+from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
+    TurnAnalyzerUserTurnStopStrategy,
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pydantic import BaseModel, Field
@@ -166,7 +167,7 @@ NVIDIA_SPEECH_SERVER = "grpc.nvcf.nvidia.com:443"
 PARAKEET_FUNCTION_ID = "71203149-d3b7-4460-8231-1be2543a1fca"
 MAGPIE_FUNCTION_ID = "877104f7-e885-42b9-8de8-f6e4c6303969"
 MAGPIE_VOICE_ID = "Magpie-Multilingual.PT-BR.Isabela"
-NEMOTRON_MODEL = "nvidia/nemotron-3.5-bolt-e4b"
+NEMOTRON_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 class MemoryContextProcessor(FrameProcessor):
@@ -200,22 +201,14 @@ class MemoryContextProcessor(FrameProcessor):
                 limit=self._limit,
             )
             messages = list(frame.context.get_messages())
+            # Reuse one system message instead of accumulating another copy on
+            # every user turn. Growing prompt history directly increases latency.
+            messages = [message for message in messages if message.get("role") != "system"]
+            messages = messages[-16:]
+            system_message = self._base_system
             if memory_context:
-                messages.insert(
-                    0,
-                    {
-                        "role": "system",
-                        "content": self._base_system + "\n\n" + memory_context,
-                    },
-                )
-            else:
-                messages.insert(
-                    0,
-                    {
-                        "role": "system",
-                        "content": self._base_system,
-                    },
-                )
+                system_message += "\n\n" + memory_context
+            messages.insert(0, {"role": "system", "content": system_message})
             new_context = LLMContext(messages=messages)
             await self.push_frame(LLMContextFrame(context=new_context))
         else:
@@ -243,6 +236,10 @@ class _LatencyState:
         self.llm_first_token_time = None
         self.tts_start_time = None
         self.first_audio_time = None
+
+    def start_turn(self, transcription_time: float):
+        self.reset()
+        self.transcription_time = transcription_time
 
 
 class LatencyProcessor(FrameProcessor):
@@ -272,16 +269,8 @@ class LatencyProcessor(FrameProcessor):
                     self._state.reset()
 
         elif self._stage == "stt":
-            if (
-                isinstance(frame, TranscriptionFrame)
-                and frame.finalized
-                and self._state.transcription_time is None
-            ):
-                self._state.transcription_time = now
-                if self._state.audio_input_time is not None:
-                    await self._send(
-                        "asr-latency-ms", (now - self._state.audio_input_time) * 1000
-                    )
+            if isinstance(frame, TranscriptionFrame) and frame.finalized:
+                self._state.start_turn(now)
 
         elif self._stage == "llm":
             if (
@@ -315,10 +304,10 @@ class LatencyProcessor(FrameProcessor):
                         "llm-to-audio-ms",
                         (now - self._state.llm_first_token_time) * 1000,
                     )
-                if self._state.audio_input_time is not None:
+                if self._state.transcription_time is not None:
                     await self._send(
                         "e2e-backend-latency-ms",
-                        (now - self._state.audio_input_time) * 1000,
+                        (now - self._state.transcription_time) * 1000,
                     )
 
         await self.push_frame(frame, direction)
@@ -560,6 +549,7 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
             model=NEMOTRON_MODEL,
             temperature=0.6,
             max_tokens=256,
+            extra={"chat_template_kwargs": {"enable_thinking": False}},
         ),
     )
     tts = NvidiaTTSService(
@@ -577,10 +567,14 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
     )
 
     system_content = (
-        "Você é a AINEX NEXUS, uma assistente pessoal. "
-        "Converse naturalmente em português brasileiro, com respostas claras e "
-        "objetivas. Não afirme ter executado ações ou acessado dados que não "
-        "recebeu. Não inicie a conversa; aguarde a fala do usuário."
+        "Você é a AINEX NEXUS, uma assistente pessoal de voz. Fale em português "
+        "brasileiro natural, como numa conversa profissional e próxima. Responda "
+        "direto ao ponto, em frases curtas que soem bem faladas; comece pela "
+        "resposta e só detalhe quando isso ajudar. Acompanhe o contexto e o tom "
+        "do usuário, respeite pausas e interrupções e faça no máximo uma pergunta "
+        "de cada vez quando faltar informação. Evite listas, títulos, repetir a "
+        "pergunta ou narrar seu raciocínio em voz alta. Não invente fatos, ações "
+        "ou acesso a dados."
     )
 
     # Processor que injeta contexto de memória baseado na transcrição do usuário
@@ -600,13 +594,13 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
         user_params=LLMUserAggregatorParams(
             vad_analyzer=SileroVADAnalyzer(
                 sample_rate=16000,
-                params=VADParams(start_secs=0.2, stop_secs=0.35),
+                params=VADParams(start_secs=0.16, stop_secs=0.2),
             ),
             user_turn_strategies=UserTurnStrategies(
                 start=[VADUserTurnStartStrategy(enable_interruptions=True)],
                 stop=[
-                    SpeechTimeoutUserTurnStopStrategy(
-                        user_speech_timeout=0.7,
+                    TurnAnalyzerUserTurnStopStrategy(
+                        turn_analyzer=LocalSmartTurnAnalyzerV3(),
                         wait_for_transcript=True,
                     )
                 ],

@@ -20,6 +20,7 @@ import DrawerMenu, { type NavTab } from './components/DrawerMenu';
 import {
   memoryApi,
   chatApi,
+  healthApi,
   type MemoryRecord,
   type MemoryStats,
   type HealthStatus,
@@ -108,7 +109,7 @@ export default function App() {
 
   const checkHealth = useCallback(async () => {
     try {
-      const h = await invoke<Partial<HealthStatus>>('health_check');
+      const h = await healthApi.check();
       setHealth(h);
       if (h.status === 'ok') setBackendStarted(true);
     } catch {
@@ -136,8 +137,12 @@ export default function App() {
   const startBackend = useCallback(async () => {
     try {
       setError(null);
-      await invoke('start_backend');
-      setBackendStarted(true);
+      try {
+        await invoke('start_backend');
+      } catch {
+        // No modo web, o backend é iniciado pelo comando de desenvolvimento.
+      }
+      await checkHealth();
       setTimeout(() => {
         checkHealth();
         loadMemories();
@@ -598,7 +603,7 @@ export default function App() {
                     <div className="font-mono text-emerald-300">{latency.ttsMs ? `${latency.ttsMs}ms` : '—'}</div>
                   </div>
                   <div className="p-1.5 rounded bg-slate-800/70">
-                    <div className="text-[10px] text-slate-400">E2E</div>
+                    <div className="text-[10px] text-slate-400">Fim→voz</div>
                     <div className="font-mono text-amber-300">{latency.e2eMs ? `${latency.e2eMs}ms` : '—'}</div>
                   </div>
                 </div>
@@ -956,9 +961,9 @@ export default function App() {
               <div className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5">
                 <div className="font-semibold text-slate-200 mb-1">Pipeline & Modelos Ativos</div>
                 <div>Idioma: <span className="text-blue-300">{health?.language ?? 'pt-BR'}</span></div>
-                <div>ASR: <span className="text-blue-300">{health?.asr ?? 'Parakeet 1.1B RNNT'}</span></div>
-                <div>LLM: <span className="text-blue-300">{health?.llm ?? 'nvidia/nemotron-3.5-bolt-e4b'}</span></div>
-                <div>TTS: <span className="text-blue-300">{health?.tts ?? 'Magpie TTS'}</span></div>
+                <div>ASR: <span className="text-blue-300">{health?.asr ?? 'Parakeet 1.1B RNNT Multilingual'}</span></div>
+                <div>LLM: <span className="text-blue-300">{health?.llm ?? 'nvidia/nemotron-3.5-super-vl-120b-a12b'}</span></div>
+                <div>TTS: <span className="text-blue-300">{health?.tts ?? 'Magpie TTS Multilingual'}</span></div>
                 <div>Voz: <span className="text-blue-300">{health?.voice ?? 'Magpie-Multilingual.PT-BR.Isabela'}</span></div>
                 <div>Transporte: <span className="text-blue-300">{health?.transport ?? 'WebRTC'}</span></div>
               </div>
