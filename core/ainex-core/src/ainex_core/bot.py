@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import ipaddress
 import io
+import ipaddress
 import logging
 import os
 import sys
@@ -25,11 +25,10 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import riva.client
+import riva.client.proto.riva_audio_pb2 as raudio
 from fastapi import FastAPI, HTTPException
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-from aiortc import RTCPeerConnection, RTCSessionDescription
-from aiortc.contrib.media import MediaBlackhole, MediaPlayer, MediaRecorder
+from fastapi.middleware.cors import CORSMiddleware
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
@@ -50,13 +49,15 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIObserver, RTVIProcessor
-from pipecat.runner.run import app as pipecat_app, main
+from pipecat.runner.run import main
 from pipecat.runner.utils import create_transport
 from pipecat.services.nvidia.llm import NvidiaLLMService
 from pipecat.services.nvidia.stt import NvidiaSTTService
 from pipecat.services.nvidia.tts import NvidiaTTSService, NvidiaTTSSettings
 from pipecat.transcriptions.language import Language
 from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.turns.user_start.vad_user_turn_start_strategy import (
     VADUserTurnStartStrategy,
 )
@@ -64,8 +65,7 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
-import riva.client
-import riva.client.proto.riva_audio_pb2 as raudio
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -87,10 +87,22 @@ logger = logging.getLogger("ainex.bot")
 LOCAL_ALLOWED_ORIGINS = (
     "http://127.0.0.1:7860",
     "http://localhost:7860",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
 )
 
-# The local app does not enable cross-origin access. Reject rebinding hosts and
-# browser-originated mutations from other sites even when the response is unreadable.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(LOCAL_ALLOWED_ORIGINS),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+# The local app accepts only loopback hosts and known local/Tauri origins.
 app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=["127.0.0.1", "localhost"],
@@ -117,7 +129,7 @@ async def reject_cross_origin_mutations(
 
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         origin = request.headers.get("origin")
-        if origin:
+        if origin and origin not in LOCAL_ALLOWED_ORIGINS:
             try:
                 origin_url = urlsplit(origin)
                 request_url = request.url
@@ -441,7 +453,7 @@ async def chat_text(payload: TextChatRequest):
             max_tokens=256,
         )
         reply_text = completion.choices[0].message.content or ""
-    except Exception as exc:  # noqa: BLE001 — converte falhas do provedor em erro HTTP explícito
+    except Exception as exc:
         logger.warning("Falha no provedor de linguagem (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=502, detail="Falha ao gerar resposta no provedor de linguagem."
@@ -459,59 +471,70 @@ async def chat_text(payload: TextChatRequest):
 
 # ── Sinalização WebRTC para o frontend (RTVI/Pipecat) ───────────────────
 
-_peer_connections: dict[str, RTCPeerConnection] = {}
+_webrtc_connections: dict[str, SmallWebRTCConnection] = {}
+_webrtc_tasks: set[asyncio.Task[None]] = set()
 
 
 class SignalRequest(BaseModel):
     sdp: str
     type: str  # "offer" | "answer"
+    pc_id: str | None = None
 
 
 class SignalResponse(BaseModel):
     sdp: str
     type: str
+    pc_id: str
 
 
 @app.post("/rtvi/signal", response_model=SignalResponse)
 async def rtv_signal(payload: SignalRequest):
-    """Troca SDP offer/answer para estabelecer WebRTC com o Pipecat.
-
-    O frontend envia um offer; o backend responde com um answer.
-    Cada conexão é identificada pelo SDP do offer (chave simples).
-    """
-    offer = RTCSessionDescription(sdp=payload.sdp, type=payload.type)
-    pc = RTCPeerConnection()
-    _peer_connections[payload.sdp[:16]] = pc
-
-    @pc.on("connectionstatechange")
-    async def on_connectionstatechange():
-        if pc.connectionState in ("failed", "closed", "disconnected"):
-            await pc.close()
-            _peer_connections.pop(payload.sdp[:16], None)
-
-    await pc.setRemoteDescription(offer)
-    answer = await pc.createAnswer()
-    await pc.setLocalDescription(answer)
-
-    return SignalResponse(sdp=pc.localDescription.sdp, type=pc.localDescription.type)
-
-
-async def bot(runner_args):
+    """Troca SDP offer/answer para estabelecer WebRTC com o pipeline Pipecat."""
     api_key = os.getenv("NVIDIA_API_KEY")
     if not api_key:
-        raise RuntimeError("NVIDIA_API_KEY is unavailable to the Pipecat process.")
+        raise HTTPException(
+            status_code=503, detail="O provedor NVIDIA não está configurado."
+        )
 
-    transport = await create_transport(
-        runner_args,
-        {
-            "webrtc": lambda: TransportParams(
-                audio_in_enabled=True,
-                audio_in_sample_rate=16000,
-                audio_out_enabled=True,
-                audio_out_sample_rate=24000,
-            )
-        },
+    conn = _webrtc_connections.get(payload.pc_id) if payload.pc_id else None
+    if conn is not None:
+        await conn.renegotiate(sdp=payload.sdp, type=payload.type)
+        answer = conn.get_answer()
+        if not answer:
+            raise HTTPException(status_code=500, detail="Falha ao renegociar WebRTC.")
+        return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=answer["pc_id"])
+
+    conn = SmallWebRTCConnection()
+    await conn.initialize(sdp=payload.sdp, type=payload.type)
+    answer = conn.get_answer()
+    if not answer:
+        raise HTTPException(status_code=500, detail="Falha ao gerar answer WebRTC.")
+
+    pc_id = answer["pc_id"]
+    _webrtc_connections[pc_id] = conn
+
+    transport = SmallWebRTCTransport(
+        webrtc_connection=conn,
+        params=TransportParams(
+            audio_in_enabled=True,
+            audio_in_sample_rate=16000,
+            audio_out_enabled=True,
+            audio_out_sample_rate=24000,
+        ),
     )
+
+    @conn.event_handler("closed")
+    async def on_closed(_connection):
+        _webrtc_connections.pop(pc_id, None)
+
+    task = asyncio.create_task(_run_voice_pipeline(transport, api_key))
+    _webrtc_tasks.add(task)
+    task.add_done_callback(_webrtc_tasks.discard)
+
+    return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=pc_id)
+
+
+async def _run_voice_pipeline(transport, api_key: str) -> None:
 
     stt = NvidiaSTTService(
         api_key=api_key,
@@ -625,6 +648,25 @@ async def bot(runner_args):
         observers=[RTVIObserver(rtvi)],
     )
     await PipelineRunner(handle_sigint=False).run(task)
+
+
+async def bot(runner_args):
+    api_key = os.getenv("NVIDIA_API_KEY")
+    if not api_key:
+        raise RuntimeError("NVIDIA_API_KEY is unavailable to the Pipecat process.")
+
+    transport = await create_transport(
+        runner_args,
+        {
+            "webrtc": lambda: TransportParams(
+                audio_in_enabled=True,
+                audio_in_sample_rate=16000,
+                audio_out_enabled=True,
+                audio_out_sample_rate=24000,
+            )
+        },
+    )
+    await _run_voice_pipeline(transport, api_key)
 
 
 def _run_server() -> None:

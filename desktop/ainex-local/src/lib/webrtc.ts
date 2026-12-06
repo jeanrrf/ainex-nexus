@@ -1,17 +1,22 @@
 /**
  * Cliente WebRTC/RTVI para conexão com o backend Pipecat da AINEX.
- *
- * Estabelece uma conexão WebRTC com o backend FastAPI (porta 7860),
- * captura áudio do microfone, envia para o backend e reproduz
- * áudio de resposta. Expõe eventos de estado para o Neural Orb.
  */
 
 type OrbState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
 
+export type LatencyMetrics = {
+  asrMs?: number;
+  llmMs?: number;
+  ttsMs?: number;
+  e2eMs?: number;
+};
+
 type WebRTCEvents = {
   onStateChange?: (state: OrbState) => void;
   onAudioLevel?: (level: number) => void;
-  onTranscript?: (text: string, final: boolean) => void;
+  onTranscript?: (text: string, final: boolean, role: 'user' | 'assistant') => void;
+  onLatency?: (metrics: LatencyMetrics) => void;
+  onEvent?: (eventLabel: string) => void;
   onError?: (message: string) => void;
   onConnected?: () => void;
   onDisconnected?: () => void;
@@ -19,12 +24,13 @@ type WebRTCEvents = {
 
 export class AinexWebRTC {
   private pc: RTCPeerConnection | null = null;
+  private dataChannel: RTCDataChannel | null = null;
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
   private audioElement: HTMLAudioElement | null = null;
   private analyser: AnalyserNode | null = null;
   private audioContext: AudioContext | null = null;
-  private microphoneStream: MediaStream | null = null;
+  private pcId: string | null = null;
 
   private events: WebRTCEvents = {};
   private connected = false;
@@ -42,63 +48,55 @@ export class AinexWebRTC {
     this.audioElement.autoplay = true;
   }
 
-  /** Registra callback de mudança de estado da sessão. */
   onStateChange(cb: (state: OrbState) => void): void {
     this.events.onStateChange = cb;
   }
 
-  /** Registra callback de nível de áudio (0.0 a 1.0). */
   onAudioLevel(cb: (level: number) => void): void {
     this.events.onAudioLevel = cb;
   }
 
-  /** Registra callback de transcrição de áudio. */
-  onTranscript(cb: (text: string, final?: boolean) => void): void {
+  onTranscript(cb: (text: string, final: boolean, role: 'user' | 'assistant') => void): void {
     this.events.onTranscript = cb;
   }
 
-  /** Registra callback de erro. */
+  onLatency(cb: (metrics: LatencyMetrics) => void): void {
+    this.events.onLatency = cb;
+  }
+
+  onEvent(cb: (eventLabel: string) => void): void {
+    this.events.onEvent = cb;
+  }
+
   onError(cb: (message: string) => void): void {
     this.events.onError = cb;
   }
 
-  /** Registra callback de conexão estabelecida. */
   onConnected(cb: () => void): void {
     this.events.onConnected = cb;
   }
 
-  /** Registra callback de desconexão. */
   onDisconnected(cb: () => void): void {
     this.events.onDisconnected = cb;
   }
 
-  /**
-   * Inicializa o contexto de áudio e o analisador para medir nível de áudio.
-   */
   private async initAudio(): Promise<void> {
     if (this.audioContext) return;
-    this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.audioContext = new AudioCtx();
     this.analyser = this.audioContext.createAnalyser();
-    this.analyser.fftSize = 256;
+    this.analyser.fftSize = 512;
+    this.analyser.smoothingTimeConstant = 0.35;
   }
 
-  /**
-   * Retorna o nível atual de áudio (0.0 a 1.0).
-   */
   getLevel(): number {
     return this.audioLevel;
   }
 
-  /**
-   * Retorna se a conexão está ativa.
-   */
   isConnected(): boolean {
     return this.connected;
   }
 
-  /**
-   * Retorna o estado atual da sessão.
-   */
   getState(): OrbState {
     return this.currentState;
   }
@@ -111,16 +109,19 @@ export class AinexWebRTC {
 
   private startLevelMonitoring(): void {
     if (!this.analyser || !this.audioContext) return;
-    const dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+    const dataArray = new Uint8Array(this.analyser.fftSize);
     const tick = () => {
       if (!this.analyser) return;
-      this.analyser.getByteFrequencyData(dataArray);
+      this.analyser.getByteTimeDomainData(dataArray);
       let sum = 0;
       for (let i = 0; i < dataArray.length; i++) {
-        sum += dataArray[i];
+        const sample = (dataArray[i] - 128) / 128;
+        sum += sample * sample;
       }
-      const avg = sum / dataArray.length;
-      this.audioLevel = Math.min(avg / 128, 1.0);
+      const rms = Math.sqrt(sum / dataArray.length);
+      const target = Math.min(Math.max((rms - 0.008) * 8, 0), 1);
+      const response = target > this.audioLevel ? 0.42 : 0.18;
+      this.audioLevel += (target - this.audioLevel) * response;
       this.events.onAudioLevel?.(this.audioLevel);
       this.animationFrame = requestAnimationFrame(tick);
     };
@@ -136,48 +137,104 @@ export class AinexWebRTC {
     this.events.onAudioLevel?.(0);
   }
 
-  /**
-   * Conecta ao backend via WebRTC e inicia a captura de microfone.
-   */
-  async connect(): Promise<void> {
+  private handleRtviMessage(raw: string): void {
+    try {
+      const msg = JSON.parse(raw) as { type?: string; data?: Record<string, unknown>; label?: string };
+      const msgType = msg.type ?? '';
+      const data = msg.data ?? (msg as unknown as Record<string, unknown>);
+
+      if (msgType) {
+        this.events.onEvent?.(msgType);
+      }
+
+      if (msgType === 'user-started-speaking') {
+        this.setState('listening');
+      } else if (msgType === 'user-stopped-speaking' || msgType === 'bot-llm-started') {
+        this.setState('processing');
+      } else if (msgType === 'bot-started-speaking' || msgType === 'bot-tts-started') {
+        this.setState('speaking');
+      } else if (msgType === 'bot-stopped-speaking' || msgType === 'bot-tts-stopped') {
+        this.setState('listening');
+      } else if (msgType === 'user-transcription') {
+        const text = String(data.text ?? '');
+        if (text) this.events.onTranscript?.(text, Boolean(data.final ?? true), 'user');
+      } else if (msgType === 'bot-transcription' || msgType === 'bot-tts-text') {
+        const text = String(data.text ?? '');
+        if (text) this.events.onTranscript?.(text, true, 'assistant');
+      } else if (msgType === 'server-message' || msgType === 'latency-metric') {
+        const payload = (data.name ? data : msg) as { name?: string; value_ms?: number };
+        if (payload.name && typeof payload.value_ms === 'number') {
+          const metrics: LatencyMetrics = {};
+          if (payload.name === 'asr-latency-ms') metrics.asrMs = payload.value_ms;
+          else if (payload.name === 'llm-latency-ms') metrics.llmMs = payload.value_ms;
+          else if (payload.name === 'tts-latency-ms') metrics.ttsMs = payload.value_ms;
+          else if (payload.name === 'e2e-backend-latency-ms') metrics.e2eMs = payload.value_ms;
+          this.events.onLatency?.(metrics);
+        }
+      }
+    } catch {
+      // Ignora mensagens não JSON no canal de dados
+    }
+  }
+
+  private attachDataChannel(dc: RTCDataChannel): void {
+    this.dataChannel = dc;
+    dc.onmessage = (ev) => {
+      if (typeof ev.data === 'string') {
+        this.handleRtviMessage(ev.data);
+      }
+    };
+  }
+
+  async connect(options?: { inputDeviceId?: string; outputDeviceId?: string }): Promise<void> {
     if (this.connected) return;
 
     try {
       await this.initAudio();
+      if (this.audioContext?.state === 'suspended') {
+        await this.audioContext.resume();
+      }
 
-      // Solicita acesso ao microfone
-      this.microphoneStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          sampleRate: 16000,
-        },
+      const audioConstraints: MediaTrackConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        sampleRate: 16000,
+      };
+      if (options?.inputDeviceId) {
+        audioConstraints.deviceId = { exact: options.inputDeviceId };
+      }
+
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
       });
 
-      this.localStream = this.microphoneStream;
-
-      // Conecta o microfone ao analisador para monitoramento de nível
       if (this.audioContext && this.analyser) {
-        const source = this.audioContext.createMediaStreamSource(this.microphoneStream);
+        const source = this.audioContext.createMediaStreamSource(this.localStream);
         source.connect(this.analyser);
+      }
+
+      if (options?.outputDeviceId && this.audioElement) {
+        const elWithSink = this.audioElement as HTMLAudioElement & {
+          setSinkId?: (id: string) => Promise<void>;
+        };
+        if (typeof elWithSink.setSinkId === 'function') {
+          await elWithSink.setSinkId(options.outputDeviceId).catch(() => {});
+        }
       }
 
       this.startLevelMonitoring();
 
-      // Cria a conexão WebRTC
-      this.pc = new RTCPeerConnection({
-        iceServers: this.ICE_SERVERS,
-      });
+      this.pc = new RTCPeerConnection({ iceServers: this.ICE_SERVERS });
 
-      // Adiciona tracks de áudio locais
-      if (this.localStream) {
-        for (const track of this.localStream.getAudioTracks()) {
-          this.pc.addTrack(track, this.localStream);
-        }
+      const dc = this.pc.createDataChannel('rtvi', { ordered: true });
+      this.attachDataChannel(dc);
+      this.pc.ondatachannel = (ev) => this.attachDataChannel(ev.channel);
+
+      for (const track of this.localStream.getAudioTracks()) {
+        this.pc.addTrack(track, this.localStream);
       }
 
-      // Trata tracks remotos (áudio de resposta do backend)
       this.pc.ontrack = (event) => {
         if (event.track.kind === 'audio') {
           if (!this.remoteStream) {
@@ -187,63 +244,71 @@ export class AinexWebRTC {
           if (this.audioElement) {
             this.audioElement.srcObject = this.remoteStream;
           }
+          if (this.audioContext && this.analyser) {
+            try {
+              const remoteSrc = this.audioContext.createMediaStreamSource(this.remoteStream);
+              remoteSrc.connect(this.analyser);
+            } catch {
+              // WebView2 pode restringir MediaStreamSource em tracks remotos
+            }
+          }
         }
       };
 
-      // Trata candidatos ICE
-      this.pc.onicecandidate = (event) => {
-        if (!event.candidate) return;
-        // Os candidatos são enviados via sinalização (SDP offer/answer)
-        // Neste modelo, o backend gerencia a sinalização via RTVI
-      };
-
       this.pc.onconnectionstatechange = () => {
-        if (this.pc?.connectionState === 'connected') {
+        const st = this.pc?.connectionState;
+        if (st === 'connected') {
           this.connected = true;
           this.setState('listening');
+          this.events.onEvent?.('webrtc-connected');
           this.events.onConnected?.();
-        } else if (this.pc?.connectionState === 'disconnected' || this.pc?.connectionState === 'failed') {
+        } else if (st === 'disconnected' || st === 'failed' || st === 'closed') {
           this.connected = false;
           this.setState('idle');
+          this.events.onEvent?.(`webrtc-${st}`);
           this.events.onDisconnected?.();
         }
       };
 
-      // Cria offer e envia para o backend via sinalização HTTP
-      const offer = await this.pc.createOffer({
-        offerToReceiveAudio: true,
-      });
+      const offer = await this.pc.createOffer({ offerToReceiveAudio: true });
       await this.pc.setLocalDescription(offer);
 
-      // Envia o offer para o backend via endpoint de sinalização
       const signalRes = await fetch('http://127.0.0.1:7860/rtvi/signal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sdp: offer.sdp,
           type: offer.type,
+          pc_id: this.pcId,
         }),
       });
 
       if (!signalRes.ok) {
-        throw new Error(`Falha na sinalização: ${signalRes.status}`);
+        const errBody = await signalRes.text().catch(() => '');
+        throw new Error(`Falha na sinalização (${signalRes.status}): ${errBody}`);
       }
 
-      const signalData = await signalRes.json();
+      const signalData = (await signalRes.json()) as {
+        sdp: string;
+        type: RTCSdpType;
+        pc_id?: string;
+        candidates?: RTCIceCandidateInit[];
+      };
 
-      // Aplica o answer remoto
+      if (signalData.pc_id) {
+        this.pcId = signalData.pc_id;
+      }
+
       await this.pc.setRemoteDescription({
         sdp: signalData.sdp,
-        type: signalData.type as RTCSdpType,
+        type: signalData.type,
       });
 
-      // Adiciona candidatos ICE remotos se fornecidos
       if (signalData.candidates) {
         for (const candidate of signalData.candidates) {
           await this.pc.addIceCandidate(candidate);
         }
       }
-
     } catch (err) {
       this.setState('error');
       const msg = err instanceof Error ? err.message : 'Erro desconhecido no WebRTC';
@@ -252,11 +317,13 @@ export class AinexWebRTC {
     }
   }
 
-  /**
-   * Desconecta a sessão WebRTC e libera o microfone.
-   */
   async disconnect(): Promise<void> {
     this.stopLevelMonitoring();
+
+    if (this.dataChannel) {
+      this.dataChannel.close();
+      this.dataChannel = null;
+    }
 
     if (this.pc) {
       this.pc.close();
@@ -270,34 +337,22 @@ export class AinexWebRTC {
       this.localStream = null;
     }
 
-    this.microphoneStream = null;
+    if (this.audioContext) {
+      await this.audioContext.close().catch(() => {});
+      this.audioContext = null;
+      this.analyser = null;
+    }
 
     if (this.audioElement) {
       this.audioElement.srcObject = null;
     }
 
     this.remoteStream = null;
+    this.pcId = null;
     this.connected = false;
     this.setState('idle');
     this.events.onDisconnected?.();
   }
-
-  /**
-   * Envia um texto para o backend (canal de texto paralelo à voz).
-   */
-  async sendText(text: string): Promise<{ text: string; audio_base64?: string; language: string }> {
-    const res = await fetch('http://127.0.0.1:7860/chat/text', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(`API ${res.status} ${res.statusText}${body ? ': ' + body : ''}`);
-    }
-    return res.json();
-  }
 }
 
-export const ainexWebRTC = new AinexWebRTC();
 export type { OrbState, WebRTCEvents };

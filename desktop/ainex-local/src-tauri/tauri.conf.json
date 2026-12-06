@@ -1,16 +1,18 @@
 {
-  "$schema": "https://schema.tauri.app/config/2.0.0-rc",
+  "$schema": "https://schema.tauri.app/config/2",
   "productName": "AINEX LOCAL",
   "version": "0.1.0",
   "identifier": "com.ainex.local",
   "build": {
     "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "AINEX LOCAL",
         "width": 1200,
         "height": 800,
@@ -23,7 +25,8 @@
     "security": {
       "csp": null,
       "capabilities": [
-        "capability://backend"
+        "default",
+        "backend"
       ]
     }
   },
@@ -36,17 +39,6 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "externalBin": [
-      "backend/ainex-backend.exe",
-      "backend/ainex-backend"
-    ],
-    "sidecar": [
-      {
-        "cmd": "backend/ainex-backend",
-        "name": "ainex-backend",
-        "reloadable": false
-      }
     ]
   }
 }

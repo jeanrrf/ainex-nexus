@@ -1,73 +1,93 @@
 import { useEffect } from 'react';
+import { Home, MessageCircle, Brain, Settings, Info, X } from 'lucide-react';
+
+export type NavTab = 'home' | 'chat' | 'memory' | 'settings' | 'about';
 
 interface DrawerMenuProps {
   open: boolean;
-  onToggle: () => void;
+  activeTab: NavTab;
+  onSelectTab: (tab: NavTab) => void;
+  onClose: () => void;
 }
 
-const menuItems = [
-  { label: 'Início', icon: 'home', href: '/' },
-  { label: 'Conversa', icon: 'message-circle', href: '/chat' },
-  { label: 'Memória', icon: 'brain', href: '/memory' },
-  { label: 'Configurações', icon: 'settings', href: '/settings' },
-  { label: 'Sobre', icon: 'info', href: '/about' },
+const menuItems: { id: NavTab; label: string; Icon: typeof Home }[] = [
+  { id: 'home', label: 'Início', Icon: Home },
+  { id: 'chat', label: 'Conversa', Icon: MessageCircle },
+  { id: 'memory', label: 'Memória', Icon: Brain },
+  { id: 'settings', label: 'Configurações', Icon: Settings },
+  { id: 'about', label: 'Sobre', Icon: Info },
 ];
 
-export default function DrawerMenu({ open, onToggle }: DrawerMenuProps) {
+export default function DrawerMenu({ open, activeTab, onSelectTab, onClose }: DrawerMenuProps) {
   useEffect(() => {
     if (!open) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onToggle();
+      if (e.key === 'Escape') onClose();
     };
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (!target.closest('[data-drawer]')) onToggle();
+      if (!target.closest('[data-drawer]') && !target.closest('[data-drawer-trigger]')) {
+        onClose();
+      }
     };
     document.addEventListener('keydown', handleEsc);
-    document.addEventListener('click', handleClickOutside);
+    document.addEventListener('mousedown', handleClickOutside);
     return () => {
       document.removeEventListener('keydown', handleEsc);
-      document.removeEventListener('click', handleClickOutside);
+      document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [open, onToggle]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
   return (
     <aside
       data-drawer
-      className="fixed inset-y-0 left-0 z-40 w-64 bg-black/90 backdrop-blur-md border-r border-white/10 transform transition-transform duration-300 -translate-x-full sm:translate-x-0"
+      className="fixed inset-y-0 left-0 z-50 w-64 bg-slate-950/95 backdrop-blur-md border-r border-white/10 shadow-2xl"
       aria-label="Menu de navegação"
     >
       <div className="flex flex-col h-full">
-        <div className="p-6 border-b border-white/10">
-          <h1 className="text-xl font-bold tracking-tight">AINEX LOCAL</h1>
-        </div>
-        <nav className="flex-1 p-4 space-y-1">
-          {menuItems.map((item) => (
-            <button
-              key={item.label}
-              className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition"
-              aria-label={item.label}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-              </svg>
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="p-4 border-t border-white/10">
+        <div className="p-6 border-b border-white/10 flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-bold tracking-tight text-white">AINEX LOCAL</h1>
+            <p className="text-xs text-slate-400">Assistente Autônoma</p>
+          </div>
           <button
-            className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition"
-            onClick={onToggle}
+            onClick={onClose}
             aria-label="Fechar menu"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition"
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-            Fechar
+            <X className="w-5 h-5" />
           </button>
+        </div>
+
+        <nav className="flex-1 p-4 space-y-1">
+          {menuItems.map(({ id, label, Icon }) => {
+            const isActive = activeTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => {
+                  onSelectTab(id);
+                  onClose();
+                }}
+                className={`w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg transition ${
+                  isActive
+                    ? 'bg-blue-600/25 text-blue-300 border border-blue-500/30'
+                    : 'text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+                aria-label={label}
+                aria-current={isActive ? 'page' : undefined}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-white/10 text-xs text-slate-500">
+          Loopback 127.0.0.1:7860
         </div>
       </div>
     </aside>
