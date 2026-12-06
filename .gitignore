@@ -2,8 +2,12 @@
 __pycache__/
 *.py[cod]
 .venv/
+.pyd*
 venv/
-.python*/
+.python313/*
+# Ignore embedded Python distribution (if used)
+python-embed
+._pth*
 
 # Node.js
 node_modules/
@@ -47,6 +51,8 @@ desktop/dist/
 # Dados locais do banco de memória (gerados em runtime)
 core/ainex-core/data/
 
-# Pacote Python instalado em modo editável
+core/ainex-core/src/**/*.egg-info/
 core/ainex-core/src/*.egg-info/
+
+*python-embed/python312._pth
 

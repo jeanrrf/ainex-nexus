@@ -76,8 +76,8 @@ from starlette.responses import JSONResponse, Response
 # Memory Core integration
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from memory_api import build_memory_context
-from memory_api import router as memory_router
+from .memory_api import build_memory_context
+from .memory_api import router as memory_router
 
 app = FastAPI()
 app.include_router(memory_router)
