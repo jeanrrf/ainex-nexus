@@ -5,9 +5,6 @@ __pycache__/
 .pyd*
 venv/
 .python313/*
-# Ignore embedded Python distribution (if used)
-python-embed
-._pth*
 
 # Node.js
 node_modules/
@@ -56,7 +53,3 @@ core/ainex-core/data/
 
 core/ainex-core/src/**/*.egg-info/
 core/ainex-core/src/*.egg-info/
-
-*python-embed/python312._pth
-
-python-embed/python312._pth
