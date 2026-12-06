@@ -5,13 +5,20 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from ainex_core import memory_api
 from ainex_core.bot import app
+from ainex_core.memory_store import SQLiteMemoryStore
 
 
 @pytest.fixture
-def client():
-    with TestClient(app, base_url="http://127.0.0.1:7860", client=("127.0.0.1", 50000)) as c:
+def client(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    store = SQLiteMemoryStore(tmp_path / "memory.db")
+    monkeypatch.setattr(memory_api, "_get_store", lambda: store)
+    with TestClient(
+        app, base_url="http://127.0.0.1:7860", client=("127.0.0.1", 50000)
+    ) as c:
         yield c
+    store.close()
 
 
 def test_health(client: TestClient):
@@ -30,7 +37,11 @@ def test_memories_crud_and_search(client: TestClient):
     # Create
     res = client.post(
         "/memories",
-        json={"category": "project", "content": "Migração Tauri 2.0 concluída", "state": "approved"},
+        json={
+            "category": "project",
+            "content": "Migração Tauri 2.0 concluída",
+            "state": "approved",
+        },
         headers={"Origin": "http://localhost:5173"},
     )
     assert res.status_code == 201

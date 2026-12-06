@@ -49,7 +49,7 @@ export default function DrawerMenu({ open, activeTab, onSelectTab, onClose }: Dr
       <div className="flex flex-col h-full">
         <div className="p-6 border-b border-white/10 flex items-center justify-between">
           <div>
-            <h1 className="text-lg font-bold tracking-tight text-white">AINEX LOCAL</h1>
+            <h1 className="text-lg font-bold tracking-tight text-white">AINEX NEXUS</h1>
             <p className="text-xs text-slate-400">Assistente Autônoma</p>
           </div>
           <button

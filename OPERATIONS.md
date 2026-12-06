@@ -1,63 +1,40 @@
-# OPERATIONS.md — Operações
+# Operações locais
 
-## Inicialização
+## Iniciar
 
-```powershell
-# Ativar ambiente virtual Python
-.venv\Scripts\Activate.ps1
-
-# Iniciar backend
-poc\mission-005-pipecat-voice\start.ps1
-
-# O backend escuta em 127.0.0.1:7860
-# Interface: http://127.0.0.1:7860/ainex/
-# Playground: http://127.0.0.1:7860/client/
-```
-
-O `start.ps1` verifica se já existe um processo na porta 7860 e não inicia duplicado.
-
-## Encerramento
+O modo recomendado executa o desktop e gerencia o backend junto com a janela:
 
 ```powershell
-poc\mission-005-pipecat-voice\stop.ps1
+cd desktop/ainex-local
+npm run tauri dev
 ```
 
-O `stop.ps1` encerra o PID do backend registrado.
-
-## Health check
+Para iniciar o backend sem a interface, na raiz do projeto:
 
 ```powershell
-# Retorna 200 se o backend estiver ativo
-curl http://127.0.0.1:7860/health
+.venv\Scripts\python.exe start_backend.py
 ```
 
-## Logs
+O serviço escuta apenas em `127.0.0.1:7860`. Health check: `http://127.0.0.1:7860/health`.
 
-- Backend: `backend_start.log` (gerado pelo start.ps1)
-- Memória: `voice-feedback.jsonl` (registros de feedback de voz)
-- Banco de memória: `poc/mission-008-memory/data/ainex_memory.db`
+## Encerrar
 
-## Recuperação
+Feche a janela Tauri para o host encerrar o processo backend que iniciou. Se iniciou o backend pelo terminal, pressione `Ctrl+C` nesse terminal. Não encerre um processo de terceiros que já esteja usando a porta.
 
-- Se o backend travar: executar `stop.ps1` e depois `start.ps1`.
-- Se o banco de memória estiver corrompido: restaurar a partir de backup via endpoint `POST /memories/restore`.
+## Memória e backup
 
-## Backup
-
-```powershell
-# Backup do banco de memória
-curl -X POST "http://127.0.0.1:7860/memories/backup?destination=C:\caminho\backup.db"
-```
+O SQLite local fica em `core/ainex-core/data/`; o caminho pode ser definido pela configuração do Memory Core. Os arquivos de banco são ignorados pelo Git e devem ser tratados como dados persistentes do usuário. Use os endpoints de backup/restore da API de memória para cópias consistentes; não substitua o banco ativo enquanto o serviço estiver aberto.
 
 ## Diagnóstico
 
-| Sintoma | Ação |
+| Sintoma | Verificação |
 |---|---|
-| Porta 7860 em uso | Verificar processo existente; usar stop.ps1 |
-| Voz não responde | Verificar NVIDIA_API_KEY |
-| Assets não carregam | Executar npm run build no frontend |
-| Testes falham | Reexecutar pytest e npm test |
+| Backend offline | Confira `/health`, a porta 7860 e a saída do processo que iniciou o backend. |
+| NVIDIA indisponível | Confirme que `NVIDIA_API_KEY` está definida no processo backend. Não cole a chave em logs ou no frontend. |
+| Microfone/voz indisponível | Revise a permissão de microfone do Windows e do desktop; confira a negociação WebRTC e a conexão de rede com NVIDIA. |
+| Interface não atualizada | Execute `npm install` e `npm run build` em `desktop/ainex-local`. |
+| Testes ou lint falham | Execute `node scripts/quality.mjs` na raiz. |
 
-## Rollback
+## Limites de segurança
 
-Não há versionamento automático. Antes de alterações, copiar manualmente os arquivos afetados para restauração.
+A API aceita conexões de loopback e restringe origens do navegador, mas ainda não autentica chamadas entre processos locais. O runtime de capacidades usa cancelamento cooperativo; uma thread que ignora o sinal pode continuar após o timeout. Veja `TECHNICAL_DEBT.md` antes de expor capacidades sensíveis.

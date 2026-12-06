@@ -155,7 +155,9 @@ async def reject_cross_origin_mutations(
             if not same_origin:
                 return JSONResponse(
                     status_code=403,
-                    content={"detail": "Mutação entre origens diferentes não permitida."},
+                    content={
+                        "detail": "Mutação entre origens diferentes não permitida."
+                    },
                 )
     return await call_next(request)
 
@@ -164,7 +166,7 @@ NVIDIA_SPEECH_SERVER = "grpc.nvcf.nvidia.com:443"
 PARAKEET_FUNCTION_ID = "71203149-d3b7-4460-8231-1be2543a1fca"
 MAGPIE_FUNCTION_ID = "877104f7-e885-42b9-8de8-f6e4c6303969"
 MAGPIE_VOICE_ID = "Magpie-Multilingual.PT-BR.Isabela"
-NEMOTRON_MODEL = "nvidia/nemotron-3.5-bolt-e4b"
+NEMOTRON_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 
 class MemoryContextProcessor(FrameProcessor):
@@ -198,22 +200,14 @@ class MemoryContextProcessor(FrameProcessor):
                 limit=self._limit,
             )
             messages = list(frame.context.get_messages())
+            # Reuse one system message instead of accumulating another copy on
+            # every user turn. Growing prompt history directly increases latency.
+            messages = [message for message in messages if message.get("role") != "system"]
+            messages = messages[-16:]
+            system_message = self._base_system
             if memory_context:
-                messages.insert(
-                    0,
-                    {
-                        "role": "system",
-                        "content": self._base_system + "\n\n" + memory_context,
-                    },
-                )
-            else:
-                messages.insert(
-                    0,
-                    {
-                        "role": "system",
-                        "content": self._base_system,
-                    },
-                )
+                system_message += "\n\n" + memory_context
+            messages.insert(0, {"role": "system", "content": system_message})
             new_context = LLMContext(messages=messages)
             await self.push_frame(LLMContextFrame(context=new_context))
         else:
@@ -241,6 +235,12 @@ class _LatencyState:
         self.llm_first_token_time = None
         self.tts_start_time = None
         self.first_audio_time = None
+
+    def start_turn(self, transcription_time: float):
+        audio_input_time = self.audio_input_time
+        self.reset()
+        self.audio_input_time = audio_input_time
+        self.transcription_time = transcription_time
 
 
 class LatencyProcessor(FrameProcessor):
@@ -270,16 +270,13 @@ class LatencyProcessor(FrameProcessor):
                     self._state.reset()
 
         elif self._stage == "stt":
-            if (
-                isinstance(frame, TranscriptionFrame)
-                and frame.finalized
-                and self._state.transcription_time is None
-            ):
-                self._state.transcription_time = now
+            if isinstance(frame, TranscriptionFrame) and frame.finalized:
                 if self._state.audio_input_time is not None:
                     await self._send(
-                        "asr-latency-ms", (now - self._state.audio_input_time) * 1000
+                        "asr-latency-ms",
+                        (now - self._state.audio_input_time) * 1000,
                     )
+                self._state.start_turn(now)
 
         elif self._stage == "llm":
             if (
@@ -313,10 +310,10 @@ class LatencyProcessor(FrameProcessor):
                         "llm-to-audio-ms",
                         (now - self._state.llm_first_token_time) * 1000,
                     )
-                if self._state.audio_input_time is not None:
+                if self._state.transcription_time is not None:
                     await self._send(
                         "e2e-backend-latency-ms",
-                        (now - self._state.audio_input_time) * 1000,
+                        (now - self._state.transcription_time) * 1000,
                     )
 
         await self.push_frame(frame, direction)
@@ -432,7 +429,7 @@ async def chat_text(payload: TextChatRequest):
         build_memory_context, user_message=user_text, limit=5
     )
     system_content = (
-        "Você é a AINEX LOCAL, uma assistente pessoal local. "
+        "Você é a AINEX NEXUS, uma assistente pessoal. "
         "Converse naturalmente em português brasileiro, com respostas claras e "
         "objetivas. Não afirme ter executado ações ou acessado dados que não "
         "recebeu."
@@ -475,6 +472,19 @@ _webrtc_connections: dict[str, SmallWebRTCConnection] = {}
 _webrtc_tasks: set[asyncio.Task[None]] = set()
 
 
+def _voice_task_done(task: asyncio.Task[None]) -> None:
+    """Keep pipeline failures observable instead of silently losing the voice turn."""
+    _webrtc_tasks.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        logger.error(
+            "Voice pipeline stopped unexpectedly",
+            exc_info=(type(error), error, error.__traceback__),
+        )
+
+
 class SignalRequest(BaseModel):
     sdp: str
     type: str  # "offer" | "answer"
@@ -502,7 +512,9 @@ async def rtv_signal(payload: SignalRequest):
         answer = conn.get_answer()
         if not answer:
             raise HTTPException(status_code=500, detail="Falha ao renegociar WebRTC.")
-        return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=answer["pc_id"])
+        return SignalResponse(
+            sdp=answer["sdp"], type=answer["type"], pc_id=answer["pc_id"]
+        )
 
     conn = SmallWebRTCConnection()
     await conn.initialize(sdp=payload.sdp, type=payload.type)
@@ -529,7 +541,7 @@ async def rtv_signal(payload: SignalRequest):
 
     task = asyncio.create_task(_run_voice_pipeline(transport, api_key))
     _webrtc_tasks.add(task)
-    task.add_done_callback(_webrtc_tasks.discard)
+    task.add_done_callback(_voice_task_done)
 
     return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=pc_id)
 
@@ -556,6 +568,7 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
             model=NEMOTRON_MODEL,
             temperature=0.6,
             max_tokens=256,
+            extra={"chat_template_kwargs": {"enable_thinking": False}},
         ),
     )
     tts = NvidiaTTSService(
@@ -573,10 +586,14 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
     )
 
     system_content = (
-        "Você é a AINEX LOCAL, uma assistente pessoal local. "
-        "Converse naturalmente em português brasileiro, com respostas claras e "
-        "objetivas. Não afirme ter executado ações ou acessado dados que não "
-        "recebeu. Não inicie a conversa; aguarde a fala do usuário."
+        "Você é a AINEX NEXUS, uma assistente pessoal de voz. Fale em português "
+        "brasileiro natural, como numa conversa profissional e próxima. Responda "
+        "direto ao ponto, em frases curtas que soem bem faladas; comece pela "
+        "resposta e só detalhe quando isso ajudar. Acompanhe o contexto e o tom "
+        "do usuário, respeite pausas e interrupções e faça no máximo uma pergunta "
+        "de cada vez quando faltar informação. Evite listas, títulos, repetir a "
+        "pergunta ou narrar seu raciocínio em voz alta. Não invente fatos, ações "
+        "ou acesso a dados."
     )
 
     # Processor que injeta contexto de memória baseado na transcrição do usuário
@@ -596,17 +613,18 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
         user_params=LLMUserAggregatorParams(
             vad_analyzer=SileroVADAnalyzer(
                 sample_rate=16000,
-                params=VADParams(start_secs=0.2, stop_secs=0.35),
+                params=VADParams(start_secs=0.24, stop_secs=0.18),
             ),
             user_turn_strategies=UserTurnStrategies(
                 start=[VADUserTurnStartStrategy(enable_interruptions=True)],
                 stop=[
                     SpeechTimeoutUserTurnStopStrategy(
-                        user_speech_timeout=0.7,
+                        user_speech_timeout=0.55,
                         wait_for_transcript=True,
                     )
                 ],
             ),
+            user_turn_stop_timeout=2.0,
         ),
     )
     rtvi = RTVIProcessor()

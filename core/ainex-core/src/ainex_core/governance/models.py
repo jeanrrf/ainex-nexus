@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -32,6 +33,10 @@ class CapabilityDefinition(BaseModel):
     timeout_seconds: float = Field(default=30.0, gt=0, le=300)
     enabled: bool = True
 
+    def model_post_init(self, __context: Any, /) -> None:
+        object.__setattr__(self, "input_schema", deepcopy(self.input_schema))
+        object.__setattr__(self, "output_schema", deepcopy(self.output_schema))
+
 
 class ExecutionContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -40,6 +45,9 @@ class ExecutionContext(BaseModel):
     scope: str = Field(default="global", min_length=1, max_length=200)
     session_id: str | None = Field(default=None, max_length=200)
     metadata: dict[str, str] = Field(default_factory=dict)
+
+    def model_post_init(self, __context: Any, /) -> None:
+        object.__setattr__(self, "metadata", dict(self.metadata))
 
 
 class PermissionGrant(BaseModel):

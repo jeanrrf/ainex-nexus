@@ -11,9 +11,14 @@ export type LatencyMetrics = {
   e2eMs?: number;
 };
 
+export type AudioLevels = {
+  input: number;
+  output: number;
+};
+
 type WebRTCEvents = {
   onStateChange?: (state: OrbState) => void;
-  onAudioLevel?: (level: number) => void;
+  onAudioLevel?: (levels: AudioLevels) => void;
   onTranscript?: (text: string, final: boolean, role: 'user' | 'assistant') => void;
   onLatency?: (metrics: LatencyMetrics) => void;
   onEvent?: (eventLabel: string) => void;
@@ -28,14 +33,18 @@ export class AinexWebRTC {
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
   private audioElement: HTMLAudioElement | null = null;
-  private analyser: AnalyserNode | null = null;
+  private inputAnalyser: AnalyserNode | null = null;
+  private outputAnalyser: AnalyserNode | null = null;
   private audioContext: AudioContext | null = null;
   private pcId: string | null = null;
 
   private events: WebRTCEvents = {};
   private connected = false;
+  private microphoneMuted = false;
   private currentState: OrbState = 'idle';
-  private audioLevel = 0;
+  private inputAudioLevel = 0;
+  private outputAudioLevel = 0;
+  private lastLevelNotify = 0;
   private animationFrame: number | null = null;
 
   private readonly ICE_SERVERS: RTCIceServer[] = [
@@ -52,7 +61,7 @@ export class AinexWebRTC {
     this.events.onStateChange = cb;
   }
 
-  onAudioLevel(cb: (level: number) => void): void {
+  onAudioLevel(cb: (levels: AudioLevels) => void): void {
     this.events.onAudioLevel = cb;
   }
 
@@ -84,17 +93,35 @@ export class AinexWebRTC {
     if (this.audioContext) return;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.audioContext = new AudioCtx();
-    this.analyser = this.audioContext.createAnalyser();
-    this.analyser.fftSize = 512;
-    this.analyser.smoothingTimeConstant = 0.35;
+    this.inputAnalyser = this.audioContext.createAnalyser();
+    this.outputAnalyser = this.audioContext.createAnalyser();
+    for (const analyser of [this.inputAnalyser, this.outputAnalyser]) {
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.72;
+    }
   }
 
   getLevel(): number {
-    return this.audioLevel;
+    return Math.max(this.inputAudioLevel, this.outputAudioLevel);
   }
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  isMicrophoneMuted(): boolean {
+    return this.microphoneMuted;
+  }
+
+  setMicrophoneMuted(muted: boolean): void {
+    const track = this.localStream?.getAudioTracks()[0];
+    if (!track) throw new Error('O microfone ainda não está disponível.');
+    track.enabled = !muted;
+    this.microphoneMuted = muted;
+    if (muted) {
+      this.inputAudioLevel = 0;
+      this.events.onAudioLevel?.({ input: 0, output: this.outputAudioLevel });
+    }
   }
 
   getState(): OrbState {
@@ -108,21 +135,36 @@ export class AinexWebRTC {
   }
 
   private startLevelMonitoring(): void {
-    if (!this.analyser || !this.audioContext) return;
-    const dataArray = new Uint8Array(this.analyser.fftSize);
-    const tick = () => {
-      if (!this.analyser) return;
-      this.analyser.getByteTimeDomainData(dataArray);
+    if (!this.inputAnalyser || !this.outputAnalyser || !this.audioContext) return;
+    const inputData = new Uint8Array(this.inputAnalyser.fftSize);
+    const outputData = new Uint8Array(this.outputAnalyser.fftSize);
+    const rms = (analyser: AnalyserNode, data: Uint8Array) => {
+      analyser.getByteTimeDomainData(data);
       let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-        const sample = (dataArray[i] - 128) / 128;
-        sum += sample * sample;
+      for (const sample of data) {
+        const normalized = (sample - 128) / 128;
+        sum += normalized * normalized;
       }
-      const rms = Math.sqrt(sum / dataArray.length);
-      const target = Math.min(Math.max((rms - 0.008) * 8, 0), 1);
-      const response = target > this.audioLevel ? 0.42 : 0.18;
-      this.audioLevel += (target - this.audioLevel) * response;
-      this.events.onAudioLevel?.(this.audioLevel);
+      return Math.sqrt(sum / data.length);
+    };
+    const smooth = (current: number, target: number, delta: number) => {
+      const speed = target > current ? 12 : 5;
+      return current + (target - current) * (1 - Math.exp(-speed * delta));
+    };
+    const tick = () => {
+      if (!this.inputAnalyser || !this.outputAnalyser) return;
+      const now = performance.now();
+      const delta = Math.min((now - (this.lastLevelNotify || now)) / 1000, 0.1);
+      const inputTarget = this.microphoneMuted
+        ? 0
+        : Math.min(Math.max((rms(this.inputAnalyser, inputData) - 0.012) * 7, 0), 1);
+      const outputTarget = Math.min(Math.max((rms(this.outputAnalyser, outputData) - 0.008) * 8, 0), 1);
+      this.inputAudioLevel = smooth(this.inputAudioLevel, inputTarget, delta);
+      this.outputAudioLevel = smooth(this.outputAudioLevel, outputTarget, delta);
+      if (now - this.lastLevelNotify >= 50) {
+        this.lastLevelNotify = now;
+        this.events.onAudioLevel?.({ input: this.inputAudioLevel, output: this.outputAudioLevel });
+      }
       this.animationFrame = requestAnimationFrame(tick);
     };
     tick();
@@ -133,8 +175,10 @@ export class AinexWebRTC {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;
     }
-    this.audioLevel = 0;
-    this.events.onAudioLevel?.(0);
+    this.inputAudioLevel = 0;
+    this.outputAudioLevel = 0;
+    this.lastLevelNotify = 0;
+    this.events.onAudioLevel?.({ input: 0, output: 0 });
   }
 
   private handleRtviMessage(raw: string): void {
@@ -151,6 +195,8 @@ export class AinexWebRTC {
         this.setState('listening');
       } else if (msgType === 'user-stopped-speaking' || msgType === 'bot-llm-started') {
         this.setState('processing');
+      } else if (msgType === 'bot-llm-stopped') {
+        this.setState('listening');
       } else if (msgType === 'bot-started-speaking' || msgType === 'bot-tts-started') {
         this.setState('speaking');
       } else if (msgType === 'bot-stopped-speaking' || msgType === 'bot-tts-stopped') {
@@ -162,19 +208,38 @@ export class AinexWebRTC {
         const text = String(data.text ?? '');
         if (text) this.events.onTranscript?.(text, true, 'assistant');
       } else if (msgType === 'server-message' || msgType === 'latency-metric') {
-        const payload = (data.name ? data : msg) as { name?: string; value_ms?: number };
-        if (payload.name && typeof payload.value_ms === 'number') {
+        const nested = data.message ?? data.payload ?? data.data;
+        const decodedNested = typeof nested === 'string'
+          ? (() => { try { return JSON.parse(nested) as unknown; } catch { return null; } })()
+          : nested;
+        const payload = (decodedNested && typeof decodedNested === 'object' ? decodedNested : data) as {
+          name?: string;
+          value_ms?: number;
+          metrics?: Record<string, number>;
+        };
+        if (payload.metrics) {
           const metrics: LatencyMetrics = {};
-          if (payload.name === 'asr-latency-ms') metrics.asrMs = payload.value_ms;
-          else if (payload.name === 'llm-latency-ms') metrics.llmMs = payload.value_ms;
-          else if (payload.name === 'tts-latency-ms') metrics.ttsMs = payload.value_ms;
-          else if (payload.name === 'e2e-backend-latency-ms') metrics.e2eMs = payload.value_ms;
+          for (const [name, value] of Object.entries(payload.metrics)) {
+            this.assignLatencyMetric(metrics, name, value);
+          }
+          this.events.onLatency?.(metrics);
+        } else if (payload.name && typeof payload.value_ms === 'number') {
+          const metrics: LatencyMetrics = {};
+          this.assignLatencyMetric(metrics, payload.name, payload.value_ms);
           this.events.onLatency?.(metrics);
         }
       }
     } catch {
       // Ignora mensagens não JSON no canal de dados
     }
+  }
+
+  private assignLatencyMetric(metrics: LatencyMetrics, name: string, value: number): void {
+    if (!Number.isFinite(value) || value < 0) return;
+    if (name === 'asr-latency-ms' || name === 'asrMs') metrics.asrMs = value;
+    else if (name === 'llm-latency-ms' || name === 'llmMs') metrics.llmMs = value;
+    else if (name === 'tts-latency-ms' || name === 'ttsMs') metrics.ttsMs = value;
+    else if (name === 'e2e-backend-latency-ms' || name === 'llm-to-audio-ms' || name === 'e2eMs') metrics.e2eMs = value;
   }
 
   private attachDataChannel(dc: RTCDataChannel): void {
@@ -199,6 +264,7 @@ export class AinexWebRTC {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
+        channelCount: 1,
         sampleRate: 16000,
       };
       if (options?.inputDeviceId) {
@@ -208,10 +274,11 @@ export class AinexWebRTC {
       this.localStream = await navigator.mediaDevices.getUserMedia({
         audio: audioConstraints,
       });
+      this.microphoneMuted = false;
 
-      if (this.audioContext && this.analyser) {
+      if (this.audioContext && this.inputAnalyser) {
         const source = this.audioContext.createMediaStreamSource(this.localStream);
-        source.connect(this.analyser);
+        source.connect(this.inputAnalyser);
       }
 
       if (options?.outputDeviceId && this.audioElement) {
@@ -244,10 +311,10 @@ export class AinexWebRTC {
           if (this.audioElement) {
             this.audioElement.srcObject = this.remoteStream;
           }
-          if (this.audioContext && this.analyser) {
+          if (this.audioContext && this.outputAnalyser) {
             try {
               const remoteSrc = this.audioContext.createMediaStreamSource(this.remoteStream);
-              remoteSrc.connect(this.analyser);
+              remoteSrc.connect(this.outputAnalyser);
             } catch {
               // WebView2 pode restringir MediaStreamSource em tracks remotos
             }
@@ -266,6 +333,9 @@ export class AinexWebRTC {
           this.connected = false;
           this.setState('idle');
           this.events.onEvent?.(`webrtc-${st}`);
+          if (st === 'failed') {
+            this.events.onError?.('A sessão de voz foi interrompida antes da resposta em áudio.');
+          }
           this.events.onDisconnected?.();
         }
       };
@@ -340,7 +410,8 @@ export class AinexWebRTC {
     if (this.audioContext) {
       await this.audioContext.close().catch(() => {});
       this.audioContext = null;
-      this.analyser = null;
+      this.inputAnalyser = null;
+      this.outputAnalyser = null;
     }
 
     if (this.audioElement) {
@@ -350,6 +421,7 @@ export class AinexWebRTC {
     this.remoteStream = null;
     this.pcId = null;
     this.connected = false;
+    this.microphoneMuted = false;
     this.setState('idle');
     this.events.onDisconnected?.();
   }

@@ -1,25 +1,34 @@
-import { execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const VENV_PYTHON = process.env.AINEX_VENV_PYTHON ?? "D:\\AINEX_Nexus\\.venv\\Scripts\\python.exe";
-const ROOT = path.resolve("D:\\AINEX_Nexus");
-const CORE_DIR = path.join(ROOT, "core/ainex-core");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const core = path.join(root, "core", "ainex-core");
+const frontend = path.join(root, "desktop", "ainex-local");
+const python = process.env.AINEX_PYTHON ?? path.join(
+  root,
+  ".venv",
+  process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
+);
 
-function run(cmd, cwd) {
-  console.log(`$ ${cmd}`);
-  execSync(cmd, { cwd, stdio: "inherit" });
+function run(command, args, cwd) {
+  console.log(`\n> ${command} ${args.join(" ")}`);
+  const result = spawnSync(command, args, {
+    cwd,
+    stdio: "inherit",
+    shell: process.platform === "win32" && command === "npm",
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-console.log("=== Rotina de qualidade AINEX NEXUS ===\n");
-
-// 1. mypy — análise estática de tipos
-console.log("\n--- mypy (type-check) ---");
-run(`"${VENV_PYTHON}" -m mypy "${CORE_DIR}\\src\\ainex_core\\memory_adapter.py" "${CORE_DIR}\\src\\ainex_core\\memory_store.py" "${CORE_DIR}\\src\\ainex_core\\memory_api.py"`, ROOT);
-
-// 2. pytest + coverage — testes e cobertura
-console.log("\n--- pytest + coverage ---");
-run(`"${VENV_PYTHON}" -m coverage run -m pytest "${CORE_DIR}/tests/" -v`, CORE_DIR);
-run(`"${VENV_PYTHON}" -m coverage report`, CORE_DIR);
-run(`"${VENV_PYTHON}" -m coverage html`, CORE_DIR);
-
-console.log("\n=== Rotina concluída com sucesso ===");
+run(python, ["-m", "ruff", "check", "src", "tests"], core);
+run(python, ["-m", "ruff", "format", "--check", "src", "tests"], core);
+run(python, ["-m", "pytest", "tests", "-q"], core);
+run(python, ["-m", "compileall", "-q", "src"], core);
+run(process.execPath, [path.join(frontend, "node_modules", "typescript", "bin", "tsc")], frontend);
+run(
+  process.execPath,
+  [path.join(frontend, "node_modules", "vite", "bin", "vite.js"), "build"],
+  frontend,
+);
