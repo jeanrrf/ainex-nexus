@@ -28,6 +28,8 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from aiortc import RTCPeerConnection, RTCSessionDescription
+from aiortc.contrib.media import MediaBlackhole, MediaPlayer, MediaRecorder
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
@@ -453,6 +455,45 @@ async def chat_text(payload: TextChatRequest):
         "audio_base64": audio_base64,
         "language": "pt-BR",
     }
+
+
+# ── Sinalização WebRTC para o frontend (RTVI/Pipecat) ───────────────────
+
+_peer_connections: dict[str, RTCPeerConnection] = {}
+
+
+class SignalRequest(BaseModel):
+    sdp: str
+    type: str  # "offer" | "answer"
+
+
+class SignalResponse(BaseModel):
+    sdp: str
+    type: str
+
+
+@app.post("/rtvi/signal", response_model=SignalResponse)
+async def rtv_signal(payload: SignalRequest):
+    """Troca SDP offer/answer para estabelecer WebRTC com o Pipecat.
+
+    O frontend envia um offer; o backend responde com um answer.
+    Cada conexão é identificada pelo SDP do offer (chave simples).
+    """
+    offer = RTCSessionDescription(sdp=payload.sdp, type=payload.type)
+    pc = RTCPeerConnection()
+    _peer_connections[payload.sdp[:16]] = pc
+
+    @pc.on("connectionstatechange")
+    async def on_connectionstatechange():
+        if pc.connectionState in ("failed", "closed", "disconnected"):
+            await pc.close()
+            _peer_connections.pop(payload.sdp[:16], None)
+
+    await pc.setRemoteDescription(offer)
+    answer = await pc.createAnswer()
+    await pc.setLocalDescription(answer)
+
+    return SignalResponse(sdp=pc.localDescription.sdp, type=pc.localDescription.type)
 
 
 async def bot(runner_args):

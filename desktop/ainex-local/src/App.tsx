@@ -1,7 +1,8 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import NeuralOrb from './components/NeuralOrb';
 import DrawerMenu from './components/DrawerMenu';
 import { memoryApi, chatApi, type MemoryRecord } from './lib/api';
+import { AinexWebRTC } from './lib/webrtc';
 import { invoke } from '@tauri-apps/api/core';
 
 type OrbState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
@@ -16,6 +17,8 @@ export default function App() {
   const [audioLevel, setAudioLevel] = useState(0);
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [backendStarted, setBackendStarted] = useState(false);
+  const [transcript, setTranscript] = useState<string>('');
+  const webrtcRef = useRef<AinexWebRTC | null>(null);
 
   const startBackend = useCallback(async () => {
     try {
@@ -54,16 +57,55 @@ export default function App() {
     return () => clearInterval(interval);
   }, [backendStarted, checkHealth]);
 
+  useEffect(() => {
+    return () => {
+      if (webrtcRef.current) {
+        webrtcRef.current.disconnect();
+      }
+    };
+  }, []);
+
   const handleStartVoice = async () => {
-    setOrbState('listening');
-    setVoiceSessionActive(true);
-    setError(null);
+    if (!backendStarted) return;
+    try {
+      setError(null);
+      const client = new AinexWebRTC();
+      webrtcRef.current = client;
+
+      client.onStateChange((state: 'idle' | 'listening' | 'processing' | 'speaking' | 'error') => {
+        if (state === 'listening') setOrbState('listening');
+        else if (state === 'processing') setOrbState('processing');
+        else if (state === 'speaking') setOrbState('speaking');
+        else if (state === 'idle') setOrbState('idle');
+        else if (state === 'error') setOrbState('error');
+      });
+
+      client.onAudioLevel((level: number) => setAudioLevel(level));
+      client.onTranscript((text: string) => setTranscript(text));
+      client.onError((err: string) => {
+        setOrbState('error');
+        setError(err);
+        setVoiceSessionActive(false);
+      });
+
+      await client.connect();
+      setVoiceSessionActive(true);
+    } catch (err) {
+      setOrbState('error');
+      setError(err instanceof Error ? err.message : "Erro ao iniciar sessão de voz");
+      setVoiceSessionActive(false);
+    }
   };
 
   const handleStopVoice = async () => {
+    if (webrtcRef.current) {
+      webrtcRef.current.disconnect();
+      webrtcRef.current = null;
+    }
     setOrbState('idle');
     setVoiceSessionActive(false);
     setAudioLevel(0);
+    setTranscript('');
   };
 
   const handleSendText = async (text: string) => {
@@ -215,6 +257,13 @@ export default function App() {
           </button>
           {error && <p className="text-xs text-red-400">{error}</p>}
         </form>
+
+        {transcript && (
+          <div className="mb-4 p-3 rounded bg-slate-800/50 border border-slate-700">
+            <h3 className="text-xs font-semibold text-slate-400 mb-1 uppercase">Transcrição</h3>
+            <p className="text-sm text-slate-200">{transcript}</p>
+          </div>
+        )}
 
         <div className="mb-6 p-4 rounded-lg bg-slate-800/50 border border-slate-700">
           <h3 className="text-sm font-semibold text-slate-300 mb-2">Conversa por Texto</h3>
