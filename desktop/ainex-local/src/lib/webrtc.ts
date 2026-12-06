@@ -195,6 +195,8 @@ export class AinexWebRTC {
         this.setState('listening');
       } else if (msgType === 'user-stopped-speaking' || msgType === 'bot-llm-started') {
         this.setState('processing');
+      } else if (msgType === 'bot-llm-stopped') {
+        this.setState('listening');
       } else if (msgType === 'bot-started-speaking' || msgType === 'bot-tts-started') {
         this.setState('speaking');
       } else if (msgType === 'bot-stopped-speaking' || msgType === 'bot-tts-stopped') {
