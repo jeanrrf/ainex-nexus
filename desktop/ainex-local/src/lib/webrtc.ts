@@ -40,6 +40,7 @@ export class AinexWebRTC {
 
   private events: WebRTCEvents = {};
   private connected = false;
+  private microphoneMuted = false;
   private currentState: OrbState = 'idle';
   private inputAudioLevel = 0;
   private outputAudioLevel = 0;
@@ -108,6 +109,21 @@ export class AinexWebRTC {
     return this.connected;
   }
 
+  isMicrophoneMuted(): boolean {
+    return this.microphoneMuted;
+  }
+
+  setMicrophoneMuted(muted: boolean): void {
+    const track = this.localStream?.getAudioTracks()[0];
+    if (!track) throw new Error('O microfone ainda não está disponível.');
+    track.enabled = !muted;
+    this.microphoneMuted = muted;
+    if (muted) {
+      this.inputAudioLevel = 0;
+      this.events.onAudioLevel?.({ input: 0, output: this.outputAudioLevel });
+    }
+  }
+
   getState(): OrbState {
     return this.currentState;
   }
@@ -139,7 +155,9 @@ export class AinexWebRTC {
       if (!this.inputAnalyser || !this.outputAnalyser) return;
       const now = performance.now();
       const delta = Math.min((now - (this.lastLevelNotify || now)) / 1000, 0.1);
-      const inputTarget = Math.min(Math.max((rms(this.inputAnalyser, inputData) - 0.012) * 7, 0), 1);
+      const inputTarget = this.microphoneMuted
+        ? 0
+        : Math.min(Math.max((rms(this.inputAnalyser, inputData) - 0.012) * 7, 0), 1);
       const outputTarget = Math.min(Math.max((rms(this.outputAnalyser, outputData) - 0.008) * 8, 0), 1);
       this.inputAudioLevel = smooth(this.inputAudioLevel, inputTarget, delta);
       this.outputAudioLevel = smooth(this.outputAudioLevel, outputTarget, delta);
@@ -235,6 +253,7 @@ export class AinexWebRTC {
       this.localStream = await navigator.mediaDevices.getUserMedia({
         audio: audioConstraints,
       });
+      this.microphoneMuted = false;
 
       if (this.audioContext && this.inputAnalyser) {
         const source = this.audioContext.createMediaStreamSource(this.localStream);
@@ -381,6 +400,7 @@ export class AinexWebRTC {
     this.remoteStream = null;
     this.pcId = null;
     this.connected = false;
+    this.microphoneMuted = false;
     this.setState('idle');
     this.events.onDisconnected?.();
   }

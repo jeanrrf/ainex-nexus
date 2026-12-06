@@ -174,7 +174,7 @@ function OrbImage({ visual, state, audioLevel }: { visual: OrbVisual; state: Orb
 
 export default function NeuralOrb({ state = 'idle', audioLevel = 0, visual = 'flow' }: NeuralOrbProps) {
   return (
-    <div className="absolute inset-x-0 top-0 bottom-40 overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
+      <div className="absolute inset-x-0 top-0 bottom-20 overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
       <Canvas
         orthographic
         camera={{ position: [0, 0, 1], left: -1, right: 1, top: 1, bottom: -1, near: 0.1, far: 10 }}

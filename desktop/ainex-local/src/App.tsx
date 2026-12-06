@@ -14,6 +14,7 @@ import {
   Activity,
   Database,
   Volume2,
+  PhoneOff,
 } from 'lucide-react';
 import NeuralOrb, { ORB_VISUALS, type OrbVisual } from './components/NeuralOrb';
 import DrawerMenu, { type NavTab } from './components/DrawerMenu';
@@ -75,6 +76,7 @@ export default function App() {
   });
   const [audioLevels, setAudioLevels] = useState<AudioLevels>({ input: 0, output: 0 });
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
+  const [microphoneMuted, setMicrophoneMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -244,9 +246,11 @@ export default function App() {
         setOrbState('error');
         setError(errMsg);
         setVoiceSessionActive(false);
+        setMicrophoneMuted(false);
       });
       client.onDisconnected(() => {
         setVoiceSessionActive(false);
+        setMicrophoneMuted(false);
         setOrbState('idle');
         setAudioLevels({ input: 0, output: 0 });
       });
@@ -256,6 +260,7 @@ export default function App() {
         outputDeviceId: selectedOutput || undefined,
       });
       setVoiceSessionActive(true);
+      setMicrophoneMuted(false);
       refreshDevices();
     } catch (err) {
       setOrbState('error');
@@ -271,7 +276,23 @@ export default function App() {
     }
     setOrbState('idle');
     setVoiceSessionActive(false);
+    setMicrophoneMuted(false);
     setAudioLevels({ input: 0, output: 0 });
+  };
+
+  const handleToggleMicrophone = () => {
+    if (!voiceSessionActive) {
+      void handleStartVoice();
+      return;
+    }
+    const nextMuted = !microphoneMuted;
+    try {
+      webrtcRef.current?.setMicrophoneMuted(nextMuted);
+      setMicrophoneMuted(nextMuted);
+      setRtviEvents((events) => [`microphone-${nextMuted ? 'muted' : 'unmuted'}`, ...events].slice(0, 15));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível alterar o microfone.');
+    }
   };
 
   const playBase64Audio = (b64: string) => {
@@ -497,70 +518,63 @@ export default function App() {
       </div>
 
       {/* Bottom microphone & waveform bar */}
-      <div className="fixed inset-x-0 bottom-0 z-30 flex h-40 flex-col items-center gap-2 border-t border-white/10 bg-slate-950/80 px-4 pt-3 pb-4 shadow-[0_-18px_50px_rgba(2,6,23,0.5)] backdrop-blur-xl">
-          <div className="flex items-center gap-4">
-          <div className="flex items-center gap-1.5" aria-label="Áudio de entrada">
-            <Mic className="w-3 h-3 text-cyan-300/80" />
-            <div className="flex items-center gap-0.5 h-6">
-            {[0.3, 0.6, 0.9, 0.5, 0.8, 0.4].map((w, i) => (
-              <span
-                key={`l-${i}`}
-                className="w-0.5 rounded-full bg-cyan-400/70 transition-all duration-100"
-                style={{
-                  height: `${Math.max(3, (voiceSessionActive ? 4 + audioLevels.input * 20 : 3) * w)}px`,
-                }}
-              />
-            ))}
-            </div>
-          </div>
-
-          <button
-            onClick={voiceSessionActive ? handleStopVoice : handleStartVoice}
-            disabled={!isOnline && !voiceSessionActive}
-            aria-label={voiceSessionActive ? 'Parar Voz' : 'Iniciar Voz'}
-            className={`p-3.5 rounded-full transition shadow-lg ${
-              voiceSessionActive
-                ? 'bg-red-500/90 hover:bg-red-500 text-white shadow-red-500/40'
-                : 'bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-300 disabled:opacity-40 shadow-cyan-500/25'
-            }`}
-          >
-            {voiceSessionActive ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
-
-          <div className="flex items-center gap-1.5" aria-label="Áudio de saída">
-            <div className="flex items-center gap-0.5 h-6">
-            {[0.4, 0.8, 0.5, 0.9, 0.6, 0.3].map((w, i) => (
-              <span
-                key={`r-${i}`}
-                className="w-0.5 rounded-full bg-cyan-400/70 transition-all duration-100"
-                style={{
-                  height: `${Math.max(3, (4 + audioLevels.output * 20) * w)}px`,
-                }}
-              />
-            ))}
-            </div>
-            <Volume2 className="w-3 h-3 text-cyan-300/80" />
+      <div className="fixed inset-x-0 bottom-0 z-30 flex min-h-20 items-center justify-between gap-3 border-t border-white/10 bg-slate-950/75 px-4 py-3 shadow-[0_-18px_50px_rgba(2,6,23,0.5)] backdrop-blur-xl sm:px-6">
+        <div className="hidden min-w-0 items-center gap-3 sm:flex">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${voiceSessionActive ? 'bg-emerald-400 animate-pulse' : isOnline ? 'bg-slate-500' : 'bg-red-500'}`} />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-medium text-slate-100">{stateLabels[orbState]}</div>
+            <div className="text-[11px] text-slate-400">{microphoneMuted ? 'Microfone silenciado' : voiceSessionActive ? 'Conversa ativa' : 'Fale naturalmente com a AINEX'}</div>
           </div>
         </div>
 
-        <div className="text-center">
-          <div className="text-sm font-medium text-slate-100">{stateLabels[orbState]}</div>
-          <div className="text-xs text-slate-400">Fale naturalmente com a AINEX</div>
+        <div className="flex items-center gap-2" aria-label={microphoneMuted ? 'Entrada de áudio silenciada' : 'Áudio de entrada'} title={microphoneMuted ? 'Microfone silenciado' : 'Áudio de entrada'}>
+          <Mic className={`h-4 w-4 ${microphoneMuted ? 'text-amber-300' : 'text-cyan-300'}`} />
+          <div className="flex h-7 items-center gap-1">
+            {[0.35, 0.65, 0.9, 0.55, 0.8, 0.4].map((weight, index) => (
+              <span key={`input-${index}`} className={`w-1 rounded-full transition-all duration-100 ${microphoneMuted ? 'bg-amber-400/40' : 'bg-cyan-400/70'}`} style={{height:`${Math.max(3, (3 + audioLevels.input * 24) * weight)}px`}} />
+            ))}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 mt-1">
+        <button
+          onClick={handleToggleMicrophone}
+          disabled={!isOnline && !voiceSessionActive}
+          aria-label={microphoneMuted ? 'Ativar microfone' : voiceSessionActive ? 'Silenciar microfone' : 'Iniciar conversa por voz'}
+          aria-pressed={microphoneMuted}
+          title={microphoneMuted ? 'Ativar microfone' : voiceSessionActive ? 'Silenciar microfone' : 'Iniciar conversa por voz'}
+          className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium transition ${microphoneMuted ? 'border-amber-400/50 bg-amber-400/10 text-amber-200' : 'border-cyan-400/40 bg-cyan-400/10 text-cyan-100 hover:bg-cyan-400/20'} disabled:opacity-40`}
+        >
+          {microphoneMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          <span className="hidden sm:inline">{microphoneMuted ? 'Ativar mic' : voiceSessionActive ? 'Silenciar' : 'Conversar'}</span>
+        </button>
+
+        <div className="flex items-center gap-2" aria-label="Áudio de saída" title="Áudio de saída">
+          <div className="flex h-7 items-center gap-1">
+            {[0.4, 0.8, 0.55, 0.9, 0.65, 0.35].map((weight, index) => (
+              <span key={`output-${index}`} className="w-1 rounded-full bg-cyan-400/70 transition-all duration-100" style={{height:`${Math.max(3, (3 + audioLevels.output * 24) * weight)}px`}} />
+            ))}
+          </div>
+          <Volume2 className="h-4 w-4 text-cyan-300" />
+        </div>
+
+        <div className="flex items-center gap-2">
           <button
             onClick={() => handleSelectTab(panelOpen && activeTab === 'chat' ? 'home' : 'chat')}
-            className="px-3 py-1 rounded-full bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-[11px] text-slate-300 transition"
+            className="rounded-full border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300 transition hover:bg-slate-800"
           >
             Conversa
           </button>
           <button
             onClick={() => handleSelectTab(panelOpen && activeTab === 'memory' ? 'home' : 'memory')}
-            className="px-3 py-1 rounded-full bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-[11px] text-slate-300 transition"
+            className="hidden rounded-full border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300 transition hover:bg-slate-800 md:inline-flex"
           >
             Memória ({memStats?.total ?? memories.length})
           </button>
+          {voiceSessionActive && (
+            <button onClick={handleStopVoice} aria-label="Encerrar conversa" title="Encerrar conversa" className="flex items-center gap-2 rounded-full border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs text-red-200 transition hover:bg-red-500/20">
+              <PhoneOff className="h-4 w-4" /><span className="hidden sm:inline">Encerrar</span>
+            </button>
+          )}
         </div>
       </div>
 
