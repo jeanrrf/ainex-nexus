@@ -53,6 +53,17 @@ function stopTtsAudioMonitor(monitor: TtsAudioMonitor | null) {
 const STORAGE_INPUT_KEY = 'ainex_audio_input';
 const STORAGE_OUTPUT_KEY = 'ainex_audio_output';
 const STORAGE_ORB_VISUAL_KEY = 'ainex_orb_visual';
+const STORAGE_CHAT_MESSAGES_KEY = 'ainex_chat_messages';
+const STORAGE_LATENCY_KEY = 'ainex_voice_latency';
+
+function loadStoredValue<T>(key: string, fallback: T): T {
+  try {
+    const value = localStorage.getItem(key);
+    return value ? (JSON.parse(value) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 const stateLabels: Record<OrbState, string> = {
   idle: 'Pronta para ouvir',
@@ -81,9 +92,9 @@ export default function App() {
   const [loading, setLoading] = useState(false);
 
   // Chat & Voice state
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadStoredValue(STORAGE_CHAT_MESSAGES_KEY, []));
   const [textInput, setTextInput] = useState('');
-  const [latency, setLatency] = useState<LatencyMetrics>({});
+  const [latency, setLatency] = useState<LatencyMetrics>(() => loadStoredValue(STORAGE_LATENCY_KEY, {}));
   const [latencyUpdatedAt, setLatencyUpdatedAt] = useState<number | null>(null);
   const [rtviEvents, setRtviEvents] = useState<string[]>([]);
 
@@ -204,6 +215,14 @@ export default function App() {
       loadMemories();
     }
   }, [health?.status, loadMemories]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_CHAT_MESSAGES_KEY, JSON.stringify(messages.slice(-250)));
+  }, [messages]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_LATENCY_KEY, JSON.stringify(latency));
+  }, [latency]);
 
   useEffect(() => {
     return () => {

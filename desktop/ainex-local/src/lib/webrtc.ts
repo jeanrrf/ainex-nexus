@@ -206,19 +206,38 @@ export class AinexWebRTC {
         const text = String(data.text ?? '');
         if (text) this.events.onTranscript?.(text, true, 'assistant');
       } else if (msgType === 'server-message' || msgType === 'latency-metric') {
-        const payload = (data.name ? data : msg) as { name?: string; value_ms?: number };
-        if (payload.name && typeof payload.value_ms === 'number') {
+        const nested = data.message ?? data.payload ?? data.data;
+        const decodedNested = typeof nested === 'string'
+          ? (() => { try { return JSON.parse(nested) as unknown; } catch { return null; } })()
+          : nested;
+        const payload = (decodedNested && typeof decodedNested === 'object' ? decodedNested : data) as {
+          name?: string;
+          value_ms?: number;
+          metrics?: Record<string, number>;
+        };
+        if (payload.metrics) {
           const metrics: LatencyMetrics = {};
-          if (payload.name === 'asr-latency-ms') metrics.asrMs = payload.value_ms;
-          else if (payload.name === 'llm-latency-ms') metrics.llmMs = payload.value_ms;
-          else if (payload.name === 'tts-latency-ms') metrics.ttsMs = payload.value_ms;
-          else if (payload.name === 'e2e-backend-latency-ms') metrics.e2eMs = payload.value_ms;
+          for (const [name, value] of Object.entries(payload.metrics)) {
+            this.assignLatencyMetric(metrics, name, value);
+          }
+          this.events.onLatency?.(metrics);
+        } else if (payload.name && typeof payload.value_ms === 'number') {
+          const metrics: LatencyMetrics = {};
+          this.assignLatencyMetric(metrics, payload.name, payload.value_ms);
           this.events.onLatency?.(metrics);
         }
       }
     } catch {
       // Ignora mensagens não JSON no canal de dados
     }
+  }
+
+  private assignLatencyMetric(metrics: LatencyMetrics, name: string, value: number): void {
+    if (!Number.isFinite(value) || value < 0) return;
+    if (name === 'asr-latency-ms' || name === 'asrMs') metrics.asrMs = value;
+    else if (name === 'llm-latency-ms' || name === 'llmMs') metrics.llmMs = value;
+    else if (name === 'tts-latency-ms' || name === 'ttsMs') metrics.ttsMs = value;
+    else if (name === 'e2e-backend-latency-ms' || name === 'llm-to-audio-ms' || name === 'e2eMs') metrics.e2eMs = value;
   }
 
   private attachDataChannel(dc: RTCDataChannel): void {
