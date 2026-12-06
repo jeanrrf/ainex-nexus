@@ -89,3 +89,12 @@ Registro das missões e alterações efetivamente concluídas na AINEX NEXUS.
 - Estados visuais derivados da máquina de estados existente e dos callbacks RTVI; níveis locais/remotos reagem aos eventos de áudio já expostos.
 - Preservados SmallWebRTC, Pipecat, controles de dispositivos, interrupção, conversa por texto, eventos e memória.
 - Módulos sem implementação identificados explicitamente no menu, sem ações simuladas.
+
+## Missão 011-R2 — Consolidação arquitetural
+
+- Removidos o entrypoint de memória isolada, wrappers backend não usados, capability Tauri duplicada, dependência shell sem uso, requisitos Python duplicados e relatórios obsoletos da fase POC.
+- Movida a migração SQLite para dentro do pacote Python e declarada como dado instalável.
+- Centralizadas dependências e extras de voz/desenvolvimento no `pyproject.toml`.
+- Formatados os módulos Python ativos; adicionados estados auditáveis para início, timeout e encerramento tardio; expandida a validação de persistência da memória.
+- Atualizada a documentação operacional e arquitetural para descrever o desktop Tauri/React, Pipecat/NVIDIA e Governance Core atuais.
+- Dados locais do Memory Core e registros de feedback de voz foram preservados.

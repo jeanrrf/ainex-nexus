@@ -132,7 +132,6 @@ async fn health_check() -> Result<serde_json::Value, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app = tauri::Builder::default()
-    .plugin(tauri_plugin_shell::init())
     .manage(BackendState {
       child: Mutex::new(None),
     })

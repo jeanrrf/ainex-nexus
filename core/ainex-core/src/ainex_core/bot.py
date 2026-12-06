@@ -155,7 +155,9 @@ async def reject_cross_origin_mutations(
             if not same_origin:
                 return JSONResponse(
                     status_code=403,
-                    content={"detail": "Mutação entre origens diferentes não permitida."},
+                    content={
+                        "detail": "Mutação entre origens diferentes não permitida."
+                    },
                 )
     return await call_next(request)
 
@@ -432,7 +434,7 @@ async def chat_text(payload: TextChatRequest):
         build_memory_context, user_message=user_text, limit=5
     )
     system_content = (
-        "Você é a AINEX LOCAL, uma assistente pessoal local. "
+        "Você é a AINEX NEXUS, uma assistente pessoal. "
         "Converse naturalmente em português brasileiro, com respostas claras e "
         "objetivas. Não afirme ter executado ações ou acessado dados que não "
         "recebeu."
@@ -502,7 +504,9 @@ async def rtv_signal(payload: SignalRequest):
         answer = conn.get_answer()
         if not answer:
             raise HTTPException(status_code=500, detail="Falha ao renegociar WebRTC.")
-        return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=answer["pc_id"])
+        return SignalResponse(
+            sdp=answer["sdp"], type=answer["type"], pc_id=answer["pc_id"]
+        )
 
     conn = SmallWebRTCConnection()
     await conn.initialize(sdp=payload.sdp, type=payload.type)
@@ -573,7 +577,7 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
     )
 
     system_content = (
-        "Você é a AINEX LOCAL, uma assistente pessoal local. "
+        "Você é a AINEX NEXUS, uma assistente pessoal. "
         "Converse naturalmente em português brasileiro, com respostas claras e "
         "objetivas. Não afirme ter executado ações ou acessado dados que não "
         "recebeu. Não inicie a conversa; aguarde a fala do usuário."

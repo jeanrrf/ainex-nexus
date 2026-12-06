@@ -549,7 +549,7 @@ export default function App() {
               {activeTab === 'chat' && 'Conversa & Latência'}
               {activeTab === 'memory' && 'Memory Core (SQLite + FTS5)'}
               {activeTab === 'settings' && 'Configurações'}
-              {activeTab === 'about' && 'Sobre a AINEX LOCAL'}
+              {activeTab === 'about' && 'Sobre a AINEX NEXUS'}
             </h2>
             <button
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition"
@@ -947,7 +947,7 @@ export default function App() {
           {activeTab === 'about' && (
             <div className="space-y-3 text-xs text-slate-300">
               <div className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
-                <div className="text-sm font-semibold text-white">AINEX LOCAL v0.1.0</div>
+                <div className="text-sm font-semibold text-white">AINEX NEXUS v0.1.0</div>
                 <p className="text-slate-400">
                   Assistente pessoal autônoma local-first com Tauri 2.0, React + Three.js, FastAPI,
                   Pipecat SmallWebRTC e Memory Core SQLite (WAL + FTS5).

@@ -6,13 +6,15 @@ Schema migrations are versioned and idempotent.
 
 from __future__ import annotations
 
+import builtins
 import os
 import sqlite3
 import tempfile
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, List, TypeVar
+from typing import Self, TypeVar
 
 from .memory_adapter import (
     MemoryAdapter,
@@ -61,7 +63,7 @@ class SQLiteMemoryStore(MemoryAdapter):
     serialized by a re-entrant lock for reads, writes, migrations, and backups.
     """
 
-    MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+    MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
     def __init__(self, db_path: str | Path = "data/ainex_memory.db") -> None:
         self.db_path = Path(db_path)
@@ -188,7 +190,7 @@ class SQLiteMemoryStore(MemoryAdapter):
         scope: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> List[MemoryRecord]:
+    ) -> builtins.list[MemoryRecord]:
         """List memories with optional filters."""
         return self._locked(
             lambda: self._list_unlocked(
@@ -204,7 +206,7 @@ class SQLiteMemoryStore(MemoryAdapter):
         scope: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> List[MemoryRecord]:
+    ) -> builtins.list[MemoryRecord]:
         conditions: list[str] = []
         params: list = []
 
@@ -244,7 +246,7 @@ class SQLiteMemoryStore(MemoryAdapter):
         state: str | None = None,
         scope: str | None = None,
         limit: int = 20,
-    ) -> List[MemorySearchResult]:
+    ) -> builtins.list[MemorySearchResult]:
         """Full-text search over memory content using SQLite FTS5.
 
         Falls back to literal LIKE search only when FTS5 is unavailable or
@@ -264,7 +266,7 @@ class SQLiteMemoryStore(MemoryAdapter):
         state: str | None = None,
         scope: str | None = None,
         limit: int = 20,
-    ) -> List[MemorySearchResult]:
+    ) -> builtins.list[MemorySearchResult]:
         """Full-text search over memory content using SQLite FTS5.
 
         Falls back only when FTS5 is unavailable or rejects quoted query syntax.
@@ -472,8 +474,7 @@ class SQLiteMemoryStore(MemoryAdapter):
             if "memories" not in tables:
                 raise sqlite3.DatabaseError("Restore source has no memories table")
             columns = {
-                row[1]
-                for row in source_conn.execute("PRAGMA table_info(memories)")
+                row[1] for row in source_conn.execute("PRAGMA table_info(memories)")
             }
             required_columns = {
                 "id",
@@ -540,7 +541,7 @@ class SQLiteMemoryStore(MemoryAdapter):
             self._conn.close()
             self._conn = None
 
-    def __enter__(self) -> SQLiteMemoryStore:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -552,7 +553,6 @@ def _fts_fallback_error(error: sqlite3.OperationalError) -> bool:
     return (
         "no such table: memories_fts" in message
         or "no such module: fts5" in message
-        or message.startswith("fts5: syntax error")
-        or message.startswith("fts5: unterminated string")
+        or message.startswith(("fts5: syntax error", "fts5: unterminated string"))
         or "fts5: phrase queries cannot contain" in message
     )

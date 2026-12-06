@@ -1,4 +1,4 @@
-"""AINEX LOCAL Memory Core package."""
+"""AINEX NEXUS core package."""
 
 from .memory_adapter import (
     MemoryAdapter,

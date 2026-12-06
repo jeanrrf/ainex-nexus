@@ -1,3 +1,0 @@
-pipecat-ai[webrtc,nvidia]>=0.5.0
-nvidia-riva-client>=2.19.0
-openai>=1.50.0

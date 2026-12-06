@@ -1,5 +1,7 @@
 # AINEX voice — base de conhecimento operacional
 
+> Arquivo histórico de pesquisa e feedback. Rotas `/ainex/`, `/client/` e diretórios `poc/` citados abaixo pertencem a versões anteriores, não ao aplicativo vigente. Para a arquitetura executável, consulte `docs/ARCHITECTURE.md`.
+
 Este arquivo consolida somente evidências e resultados operacionais. O feedback é para observabilidade e melhoria humana; **não** treina modelos, altera pesos ou implementa reinforcement learning.
 
 Fonte de registros: [`voice-feedback.jsonl`](voice-feedback.jsonl), validado pelo [`voice-feedback.schema.json`](voice-feedback.schema.json).
