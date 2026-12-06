@@ -97,10 +97,10 @@ def test_approval_is_exact_expiring_and_one_time(tmp_path):
         asyncio.run(runtime.execute(capability_id="test.delete", resource="fixture", operation="delete", parameters={"value": "x"}, context=context))
     request = approvals.get(blocked.value.approval_id)
     approvals.decide(request.id, approved=True, decided_by="owner")
-    result = asyncio.run(runtime.execute(capability_id="test.delete", resource="fixture", operation="delete", parameters={"value": "x"}, context=context, approval_id=request.id))
+    result = asyncio.run(runtime.execute(capability_id="test.delete", resource="fixture", operation="delete", parameters={"value": "x"}, context=context, approval_id=request.id, execution_id=request.execution_id))
     assert result.status == "completed"
     with pytest.raises(ExecutionBlockedError):
-        asyncio.run(runtime.execute(capability_id="test.delete", resource="fixture", operation="delete", parameters={"value": "x"}, context=context, approval_id=request.id))
+        asyncio.run(runtime.execute(capability_id="test.delete", resource="fixture", operation="delete", parameters={"value": "x"}, context=context, approval_id=request.id, execution_id=request.execution_id))
 
     expired = approvals.request(execution_id="e-expired", requester="owner", capability_id="test.delete", resource="fixture", operation="delete", scope="global", parameters={"value": "y"}, ttl_seconds=1)
     store.execute("UPDATE approval_requests SET expires_at = ? WHERE id = ?", ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), expired.id))

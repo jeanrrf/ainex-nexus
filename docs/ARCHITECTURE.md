@@ -204,3 +204,7 @@ Os níveis de risco são `read`, `reversible`, `sensitive` e `destructive`. Oper
 O contrato principal para a futura Central de Controle React é `AgentRuntime.execute()` junto com `CapabilityRegistry.list()`, `PermissionEngine` e `ApprovalEngine`. Nenhuma capacidade fictícia foi adicionada à interface.
 
 O pipeline Pipecat/NVIDIA e o Memory Core não foram modificados. A documentação histórica desta seção ainda contém referências à interface vanilla/esbuild e ao limite “não há autenticação/autorização”; essas linhas descrevem missões antigas e devem ser consolidadas em uma revisão documental posterior. A governança implementada nesta missão é autorização interna de capacidades, não autenticação de identidade externa.
+
+### Hardening R1
+
+As aprovações são consumidas por uma atualização SQLite condicional que compara a operação completa e verifica `rowcount`; o Runtime nunca troca o `execution_id` informado. O Registry valida allow-lists de recurso/operação, schemas recursivos e saída dos handlers. `memory.search` usa o `SQLiteMemoryStore` existente. Timeouts de threads são cooperativos e auditados como `timeout_pending` até que o resultado final seja conhecido.

@@ -120,3 +120,13 @@
 **Impacto:** Lacuna na cobertura de regressão do pipeline.
 
 **Recomendação:** Criar testes de integração estáticos (verificação de rotas, serialização, mensagens RTVI) sem áudio real.
+
+---
+
+## Missão 011-R1 — endurecimento do Governance Core
+
+**Status:** IMPLEMENTADO E VALIDADO
+
+Foram corrigidos os riscos do commit-base `d344116`: aprovações agora comparam todos os campos operacionais e o digest; o runtime não substitui `execution_id`; o registry aplica `resources` e `operations`; o consumo e a decisão usam transições SQLite condicionais com verificação de `rowcount`; schemas recursivos validam objetos, arrays, enums, limites e saída; `memory.search` consulta o SQLite Memory Core real; parâmetros sensíveis são redigidos no banco de aprovação; e timeouts registram `timeout_pending` porque threads Python não oferecem cancelamento rígido. Handlers cooperativos podem observar `CancellationToken`.
+
+**Evidência:** 21 testes Python passaram, incluindo duas disputas concorrentes de aprovação, validação de saída, timeout cooperativo, replay, divergências de contexto e consulta real ao Memory Core. Ruff e compileall também passaram. O hard timeout de operações não cooperativas continua uma limitação explícita; operações sensíveis futuras deverão usar subprocesso isolado antes de receberem esse requisito.

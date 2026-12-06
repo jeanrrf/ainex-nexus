@@ -38,6 +38,20 @@ Classificação: ESSENCIAL | ÚTIL | REDUNDANTE | NÃO UTILIZADO | INCOMPLETO | 
 | `tests/test_memory_store.py` | 9 testes unitários | ESSENCIAL | Cobertura do Memory Core. |
 | `README.md` | Documentação do Memory Core | ÚTIL | Documentação específica do módulo. |
 
+## Capability & Governance Core (core/ainex-core/src/ainex_core/)
+
+| Módulo | Responsabilidade | Classificação | Justificativa |
+|---|---|---|---|
+| `governance/models.py` | Contratos imutáveis de capacidade, contexto, permissão, aprovação e auditoria | ESSENCIAL | Base compartilhada entre os engines |
+| `governance/store.py` | SQLite WAL para permissões, aprovações e auditoria | ESSENCIAL | Persistência transacional local |
+| `capabilities/registry.py` | Allow-list, recursos/operações e validação recursiva de schemas | ESSENCIAL | Impede execução fora dos limites declarados |
+| `capabilities/builtins.py` | Integração de `memory.search` com o Memory Core real | ESSENCIAL | Única capacidade concreta registrada atualmente |
+| `permissions/engine.py` | Concessão, revogação e autorização granular | ESSENCIAL | Política persistente e auditável |
+| `approvals/engine.py` | Aprovação exata, expiração e consumo atômico de uso único | ESSENCIAL | Proteção contra replay e concorrência |
+| `audit/engine.py` | Registro sanitizado de decisões e resultados | ESSENCIAL | Rastreabilidade sem payloads secretos |
+| `agent_runtime/runtime.py` | Orquestração segura, timeout cooperativo e validação de saída | ESSENCIAL | Separação entre texto do modelo e execução real |
+| `tests/test_governance*.py` | Testes de segurança, concorrência, schemas, timeout e Memory Core | ESSENCIAL | Evidência automatizada da fundação |
+
 ## Documentação (docs/)
 
 | Módulo | Responsabilidade | Classificação | Justificativa |
