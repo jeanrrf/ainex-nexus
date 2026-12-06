@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import NeuralOrb from './components/NeuralOrb';
 import DrawerMenu from './components/DrawerMenu';
-import { memoryApi, healthApi, type MemoryRecord } from './lib/api';
+import { memoryApi, chatApi, type MemoryRecord } from './lib/api';
+import { invoke } from '@tauri-apps/api/core';
+
+type OrbState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
 
 export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -9,14 +12,34 @@ export default function App() {
   const [health, setHealth] = useState<{ status: string; provider_configured: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [orbState, setOrbState] = useState<OrbState>('idle');
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [voiceSessionActive, setVoiceSessionActive] = useState(false);
+  const [backendStarted, setBackendStarted] = useState(false);
+
+  const startBackend = useCallback(async () => {
+    try {
+      await invoke('start_backend');
+      setBackendStarted(true);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao iniciar backend");
+    }
+  }, []);
+
+
+  const checkHealth = useCallback(async () => {
+    try {
+      const h = await invoke<{ status: string; provider_configured: boolean }>('health_check');
+      setHealth({ status: h.status, provider_configured: h.provider_configured });
+    } catch (err) {
+      setHealth({ status: "offline", provider_configured: false });
+    }
+  }, []);
 
   useEffect(() => {
     let mounted = true;
-    healthApi.check().then((h) => {
-      if (mounted) setHealth({ status: h.status, provider_configured: h.provider_configured });
-    }).catch(() => {
-      if (mounted) setHealth({ status: "offline", provider_configured: false });
-    });
+    startBackend().then(() => checkHealth());
     memoryApi.list({ limit: 50 }).then((m) => {
       if (mounted) setMemories(m);
     }).catch(() => {
@@ -24,6 +47,44 @@ export default function App() {
     });
     return () => { mounted = false; };
   }, []);
+
+  useEffect(() => {
+    if (!backendStarted) return;
+    const interval = setInterval(checkHealth, 5000);
+    return () => clearInterval(interval);
+  }, [backendStarted, checkHealth]);
+
+  const handleStartVoice = async () => {
+    setOrbState('listening');
+    setVoiceSessionActive(true);
+    setError(null);
+  };
+
+  const handleStopVoice = async () => {
+    setOrbState('idle');
+    setVoiceSessionActive(false);
+    setAudioLevel(0);
+  };
+
+  const handleSendText = async (text: string) => {
+    setOrbState('processing');
+    setLoading(true);
+    setError(null);
+    try {
+      await chatApi.text({ text });
+      setOrbState('speaking');
+      setAudioLevel(0.7);
+      setTimeout(() => {
+        setOrbState('idle');
+        setAudioLevel(0);
+      }, 2000);
+    } catch (err) {
+      setOrbState('error');
+      setError(err instanceof Error ? err.message : "Erro ao processar mensagem");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -47,7 +108,7 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950 text-slate-100">
-      <NeuralOrb />
+      <NeuralOrb state={orbState} audioLevel={audioLevel} />
       <DrawerMenu open={drawerOpen} onToggle={() => setDrawerOpen(!drawerOpen)} />
       <button
         className="fixed top-4 left-4 z-50 p-2 rounded-full bg-black/50 backdrop-blur hover:bg-black/70 transition"
@@ -61,7 +122,7 @@ export default function App() {
 
       <aside className="fixed top-0 right-0 z-40 w-full md:w-96 h-full bg-slate-900 border-l border-slate-800 p-6 overflow-y-auto transform translate-x-full transition-transform duration-300 md:translate-x-0 shadow-2xl">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-semibold text-white">Memória Core</h2>
+          <h2 className="text-xl font-semibold text-white">AINEX NEXUS</h2>
           <button
             className="text-slate-400 hover:text-white"
             onClick={() => setDrawerOpen(false)}
@@ -80,6 +141,48 @@ export default function App() {
           </div>
           <div className="text-xs text-slate-500">
             Provedor NVIDIA: {health?.provider_configured ? "configurado" : "não configurado"}
+          </div>
+          <div className="mt-2 text-xs text-slate-500">
+            Estado: {orbState === 'idle' ? 'Inativo' : orbState === 'listening' ? 'Ouvindo' : orbState === 'processing' ? 'Processando' : orbState === 'speaking' ? 'Falando' : 'Erro'}
+          </div>
+          {!backendStarted && (
+            <button
+              onClick={startBackend}
+              className="mt-3 w-full py-2 rounded bg-blue-600 hover:bg-blue-500 text-sm font-medium text-white transition"
+            >
+              Iniciar Backend
+            </button>
+          )}
+          {backendStarted && (
+            <button
+              onClick={checkHealth}
+              className="mt-3 w-full py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm font-medium text-white transition"
+            >
+              Verificar Saúde
+            </button>
+          )}
+        </div>
+
+        <div className="mb-6 p-4 rounded-lg bg-slate-800/50 border border-slate-700">
+          <h3 className="text-sm font-semibold text-slate-300 mb-3">Controle de Voz</h3>
+          <div className="flex gap-2">
+            <button
+              onClick={handleStartVoice}
+              disabled={voiceSessionActive || !backendStarted}
+              className={`flex-1 py-3 rounded font-medium text-white transition ${voiceSessionActive ? 'bg-slate-600 opacity-50' : 'bg-green-600 hover:bg-green-500'}`}
+            >
+              {voiceSessionActive ? 'Ouvindo...' : 'Iniciar Voz'}
+            </button>
+            <button
+              onClick={handleStopVoice}
+              disabled={!voiceSessionActive}
+              className={`flex-1 py-3 rounded font-medium text-white transition ${!voiceSessionActive ? 'bg-slate-600 opacity-50' : 'bg-red-600 hover:bg-red-500'}`}
+            >
+              Parar Voz
+            </button>
+          </div>
+          <div className="mt-3 text-xs text-slate-500">
+            {voiceSessionActive ? 'Sessão de voz ativa' : 'Sessão de voz inativa'}
           </div>
         </div>
 
@@ -112,6 +215,33 @@ export default function App() {
           </button>
           {error && <p className="text-xs text-red-400">{error}</p>}
         </form>
+
+        <div className="mb-6 p-4 rounded-lg bg-slate-800/50 border border-slate-700">
+          <h3 className="text-sm font-semibold text-slate-300 mb-2">Conversa por Texto</h3>
+          <div className="flex gap-2">
+            <input
+              id="text-input"
+              type="text"
+              placeholder="Digite sua mensagem..."
+              className="flex-1 rounded bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
+              disabled={loading}
+            />
+            <button
+              onClick={() => {
+                const input = document.getElementById("text-input") as HTMLInputElement | null;
+                if (input?.value.trim()) {
+                  handleSendText(input.value);
+                  input.value = "";
+                }
+              }}
+              disabled={loading}
+              className="py-2 px-4 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-sm font-medium text-white transition"
+            >
+              Enviar
+            </button>
+          </div>
+          {error && <p className="text-xs text-red-400 mt-2">{error}</p>}
+        </div>
 
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-slate-300 mb-2">Memórias ({memories.length})</h3>

@@ -39,7 +39,6 @@ desktop/ainex-local/src-tauri/build_output.txt
 
 # Build artifacts do frontend Tauri (não versionar)
 desktop/ainex-local/dist/
-desktop/ainex-local/index.html
 desktop/ainex-local/build_output.txt
 
 # Build artifacts do desktop antigo (não versionar)

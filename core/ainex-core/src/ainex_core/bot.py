@@ -586,8 +586,20 @@ async def bot(runner_args):
     await PipelineRunner(handle_sigint=False).run(task)
 
 
+def _run_server() -> None:
+    """Inicia o FastAPI como servidor local (modo sidecar do Tauri)."""
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=7860, log_level="info")
+
+
 if __name__ == "__main__":
     if not os.getenv("NVIDIA_API_KEY"):
         raise SystemExit("NVIDIA_API_KEY is unavailable; its value is not displayed.")
-    os.environ["PIPECAT_ALLOWED_ORIGINS"] = ",".join(LOCAL_ALLOWED_ORIGINS)
-    main()
+
+    if "--server" in sys.argv:
+        os.environ["PIPECAT_ALLOWED_ORIGINS"] = ",".join(LOCAL_ALLOWED_ORIGINS)
+        _run_server()
+    else:
+        os.environ["PIPECAT_ALLOWED_ORIGINS"] = ",".join(LOCAL_ALLOWED_ORIGINS)
+        main()

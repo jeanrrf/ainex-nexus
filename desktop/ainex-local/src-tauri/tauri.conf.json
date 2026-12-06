@@ -22,7 +22,9 @@
     ],
     "security": {
       "csp": null,
-      "capabilities": []
+      "capabilities": [
+        "capability://backend"
+      ]
     }
   },
   "bundle": {
@@ -34,6 +36,17 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "externalBin": [
+      "backend/ainex-backend.exe",
+      "backend/ainex-backend"
+    ],
+    "sidecar": [
+      {
+        "cmd": "backend/ainex-backend",
+        "name": "ainex-backend",
+        "reloadable": false
+      }
     ]
   }
 }

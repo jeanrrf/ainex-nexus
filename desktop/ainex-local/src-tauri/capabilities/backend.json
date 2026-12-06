@@ -1,0 +1,16 @@
+{
+  "identifier": "backend",
+  "description": "Capability para gerenciamento do backend Python da AINEX",
+  "windows": ["main"],
+  "permissions": [
+    "core:path",
+    "shell:allow-execute",
+    "shell:allow-open",
+    "shell:allow-execute-sidecar",
+    "shell:allow-spawn-sidecar",
+    "shell:allow-close",
+    "custom:start-backend",
+    "custom:stop-backend",
+    "custom:health-check"
+  ]
+}
