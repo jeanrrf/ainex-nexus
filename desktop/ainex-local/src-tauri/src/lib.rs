@@ -2,7 +2,7 @@ use std::fs::{create_dir_all, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
@@ -143,7 +143,6 @@ async fn start_backend(app: AppHandle, state: State<'_, BackendState>) -> Result
     .env("PYTHONPATH", &python_src)
     .env("AINEX_SESSION_TOKEN", &token)
     .env("PYTHONUNBUFFERED", "1")
-    .stdin(Stdio::null())
     .stdout(Stdio::from(log_file))
     .stderr(Stdio::from(error_file));
 
