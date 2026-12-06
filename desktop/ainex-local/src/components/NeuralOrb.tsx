@@ -70,25 +70,7 @@ const fragmentShader = `
 
   void main() {
     vec2 imageUv = vUv;
-    bool contain = uMode > 1.5;
-
-    if (contain) {
-      if (uTextureAspect > uScreenAspect) {
-        float visibleHeight = uScreenAspect / uTextureAspect;
-        imageUv.y = (vUv.y - 0.5) / visibleHeight + 0.5;
-        if (imageUv.y < 0.0 || imageUv.y > 1.0) {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-          return;
-        }
-      } else {
-        float visibleWidth = uTextureAspect / uScreenAspect;
-        imageUv.x = (vUv.x - 0.5) / visibleWidth + 0.5;
-        if (imageUv.x < 0.0 || imageUv.x > 1.0) {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-          return;
-        }
-      }
-    } else if (uTextureAspect > uScreenAspect) {
+    if (uTextureAspect > uScreenAspect) {
       float visibleWidth = uScreenAspect / uTextureAspect;
       imageUv.x = (vUv.x - 0.5) * visibleWidth + 0.5;
     } else {
@@ -190,7 +172,7 @@ function OrbImage({ visual, state, audioLevel }: { visual: OrbVisual; state: Orb
 
 export default function NeuralOrb({ state = 'idle', audioLevel = 0, visual = 'flow' }: NeuralOrbProps) {
   return (
-    <div className="absolute inset-x-0 top-0 bottom-[10.5rem] overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
+    <div className="absolute inset-x-0 top-0 bottom-40 overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
       <Canvas
         orthographic
         camera={{ position: [0, 0, 1], left: -1, right: 1, top: 1, bottom: -1, near: 0.1, far: 10 }}
