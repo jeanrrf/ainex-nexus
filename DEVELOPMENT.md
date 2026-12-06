@@ -6,18 +6,16 @@
 - Pipecat 1.12.0
 - FastAPI
 - SQLite (WAL + FTS5)
-- Node.js + npm (frontend)
-- esbuild 0.28.2 (build frontend)
-- @pipecat-ai/client-js 1.16.0
-- @pipecat-ai/small-webrtc-transport 1.11.2
+- Node.js + npm (frontend Tauri)
+- Tauri 2.0
+- React 18 + TypeScript + Vite 5 + Tailwind + Three.js
 
 ## Diretórios de trabalho
 
 | Caminho | Propósito |
 |---|---|
-| `poc/mission-005-pipecat-voice/` | Backend Python (bot.py, memory_api.py, start.ps1, stop.ps1) |
-| `poc/mission-007-ainex-ui/` | Frontend (HTML, JS, CSS, testes Node) |
-| `poc/mission-008-memory/` | Memory Core (SQLite, migrations, testes Python) |
+| `core/ainex-core/` | Backend Python (FastAPI, memória, pipeline de voz) |
+| `desktop/ainex-local/` | Frontend desktop Tauri 2.0 (React + TypeScript + Vite) |
 | `docs/` | Documentação da auditoria Missão 008-A |
 | `research/upstream/nemotron-voice-agent-v2.3.1/` | Upstream NVIDIA (não modificar) |
 
@@ -28,13 +26,13 @@
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r poc/mission-005-pipecat-voice/requirements-lock.txt
+pip install -r core/ainex-core/requirements.txt
 ```
 
-### Node.js (frontend)
+### Node.js (frontend Tauri)
 
 ```powershell
-cd poc/mission-007-ainex-ui
+cd desktop/ainex-local
 npm install
 ```
 
@@ -49,17 +47,17 @@ pip install ruff
 
 Executar lint:
 ```powershell
-ruff check poc/mission-005-pipecat-voice/ poc/mission-008-memory/
+ruff check core/ainex-core/
 ```
 
 Executar format check:
 ```powershell
-ruff format --check poc/mission-005-pipecat-voice/ poc/mission-008-memory/
+ruff format --check core/ainex-core/
 ```
 
 Aplicar formatação:
 ```powershell
-ruff format poc/mission-005-pipecat-voice/ poc/mission-008-memory/
+ruff format core/ainex-core/
 ```
 
 ### Python — Mypy (type-check)
@@ -71,7 +69,7 @@ pip install mypy
 
 Executar:
 ```powershell
-mypy poc/mission-005-pipecat-voice/ poc/mission-008-memory/
+mypy core/ainex-core/
 ```
 
 ### Python — Pytest + Coverage (testes)
@@ -83,12 +81,12 @@ pip install pytest coverage
 
 Executar testes:
 ```powershell
-pytest poc/mission-008-memory\tests\ poc/mission-007-ainex-ui\tests\
+pytest core/ainex-core\tests\
 ```
 
 Executar com cobertura:
 ```powershell
-coverage run -m pytest poc/mission-008-memory\tests\ poc/mission-007-ainex-ui\tests\
+coverage run -m pytest core/ainex-core\tests\
 coverage report
 ```
 
@@ -96,13 +94,13 @@ coverage report
 
 Testes:
 ```powershell
-cd poc/mission-007-ainex-ui
+cd desktop/ainex-local
 npm test
 ```
 
 Build:
 ```powershell
-cd poc/mission-007-ainex-ui
+cd desktop/ainex-local
 npm run build
 ```
 
@@ -112,7 +110,7 @@ Não existem scripts Makefile ou scripts de lote na raiz. Os comandos acima deve
 
 ## Procedimentos de manutenção
 
-1. Antes de alterar código: executar testes de baseline (13/13 devem passar).
+1. Antes de alterar código: executar testes de baseline.
 2. Após alterar: reexecutar testes e verificar que não há regressão.
 3. Antes de commitar: executar `ruff check` e `ruff format --check`.
 4. Verificar `pip check` para dependências quebradas.
