@@ -1,19 +1,23 @@
-const API_BASE = (import.meta as { env?: { VITE_API_BASE?: string } }).env?.VITE_API_BASE ?? "http://127.0.0.1:7860";
+import { invoke } from '@tauri-apps/api/core';
+
+type BackendResponse = { status: number; body: string };
 
 async function request<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    ...init,
+  const response = await invoke<BackendResponse>('backend_request', {
+    request: {
+      method: init?.method ?? 'GET',
+      path,
+      body: typeof init?.body === 'string' ? init.body : null,
+    },
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`API ${res.status} ${res.statusText}${body ? ": " + body : ""}`);
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`API ${response.status}${response.body ? ": " + response.body : ""}`);
   }
-  if (res.status === 204) return undefined as T;
-  return res.json();
+  if (response.status === 204 || !response.body) return undefined as T;
+  return JSON.parse(response.body) as T;
 }
 
 export const memoryApi = {

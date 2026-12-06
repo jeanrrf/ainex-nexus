@@ -65,6 +65,7 @@ class AgentRuntime:
 
     async def execute(self, *, capability_id: str, resource: str, operation: str, parameters: dict[str, Any], context: ExecutionContext, approval_id: str | None = None, execution_id: str | None = None) -> ExecutionResult:
         attempt_id = execution_id or str(uuid.uuid4())
+        handler_started = False
         try:
             definition = self.registry.validate_request(capability_id, resource=resource, operation=operation, parameters=parameters)
             self.permissions.authorize(subject=context.requester, capability_id=capability_id, resource=resource, operation=operation, scope=context.scope, required_level=definition.risk)
@@ -80,6 +81,7 @@ class AgentRuntime:
                 self.approvals.consume(approval_id, execution_id=attempt_id, requester=context.requester, capability_id=capability_id, resource=resource, operation=operation, scope=context.scope, parameters=parameters)
 
             token = CancellationToken()
+            handler_started = True
             task = asyncio.create_task(asyncio.to_thread(_invoke_handler, self.registry.handler(capability_id), parameters, token))
             try:
                 value = await asyncio.wait_for(asyncio.shield(task), timeout=definition.timeout_seconds)
@@ -100,6 +102,9 @@ class AgentRuntime:
         except (ExecutionBlockedError, ExecutionTimeoutError):
             raise
         except (PermissionDeniedError, ApprovalError, ValueError, LookupError) as exc:
+            if handler_started:
+                self.audit.record(execution_id=attempt_id, capability_id=capability_id, requester=context.requester, resource=resource, operation=operation, policy_decision="allowed", approval_id=approval_id, result="error", error=type(exc).__name__)
+                raise
             self.audit.record(execution_id=attempt_id, capability_id=capability_id, requester=context.requester, resource=resource, operation=operation, policy_decision="denied", approval_id=approval_id, result="blocked", error=type(exc).__name__)
             raise ExecutionBlockedError(str(exc), execution_id=attempt_id, approval_id=approval_id) from exc
         except Exception as exc:

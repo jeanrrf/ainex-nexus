@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
 import io
 import ipaddress
 import logging
@@ -102,6 +103,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def require_session_token(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Require the launch-scoped token provisioned by the Tauri host."""
+    expected = os.getenv("AINEX_SESSION_TOKEN")
+    if not expected:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "A sessão segura do desktop não foi provisionada."},
+        )
+    supplied = request.headers.get("x-ainex-session", "")
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        return JSONResponse(status_code=401, content={"detail": "Sessão inválida."})
+    return await call_next(request)
+
 # The local app accepts only loopback hosts and known local/Tauri origins.
 app.add_middleware(
     TrustedHostMiddleware,
@@ -184,6 +200,7 @@ class MemoryContextProcessor(FrameProcessor):
         self._base_system = content
 
     async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame) and self._base_system is not None:
             # Extrair a última mensagem do usuário do contexto
             user_text = ""
@@ -197,23 +214,14 @@ class MemoryContextProcessor(FrameProcessor):
                 user_message=user_text,
                 limit=self._limit,
             )
-            messages = list(frame.context.get_messages())
+            messages = [
+                message
+                for message in frame.context.get_messages()
+                if message.get("role") != "system"
+            ]
+            messages.insert(0, {"role": "system", "content": self._base_system})
             if memory_context:
-                messages.insert(
-                    0,
-                    {
-                        "role": "system",
-                        "content": self._base_system + "\n\n" + memory_context,
-                    },
-                )
-            else:
-                messages.insert(
-                    0,
-                    {
-                        "role": "system",
-                        "content": self._base_system,
-                    },
-                )
+                messages.insert(1, {"role": "system", "content": memory_context})
             new_context = LLMContext(messages=messages)
             await self.push_frame(LLMContextFrame(context=new_context))
         else:
@@ -258,16 +266,20 @@ class LatencyProcessor(FrameProcessor):
         self._stage = stage  # "input" | "stt" | "llm" | "tts"
 
     async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
         now = time.monotonic()
 
         if self._stage == "input":
             if (
                 isinstance(frame, InputAudioRawFrame)
-                and self._state.audio_input_time is None
+                and (
+                    self._state.audio_input_time is None
+                    or self._state.transcription_time is not None
+                    or self._state.first_audio_time is not None
+                )
             ):
+                self._state.reset()
                 self._state.audio_input_time = now
-                if self._state.turn_id is None:
-                    self._state.reset()
 
         elif self._stage == "stt":
             if (
@@ -473,6 +485,7 @@ async def chat_text(payload: TextChatRequest):
 
 _webrtc_connections: dict[str, SmallWebRTCConnection] = {}
 _webrtc_tasks: set[asyncio.Task[None]] = set()
+_webrtc_tasks_by_pc: dict[str, asyncio.Task[None]] = {}
 
 
 class SignalRequest(BaseModel):
@@ -526,10 +539,20 @@ async def rtv_signal(payload: SignalRequest):
     @conn.event_handler("closed")
     async def on_closed(_connection):
         _webrtc_connections.pop(pc_id, None)
+        task = _webrtc_tasks_by_pc.pop(pc_id, None)
+        if task is not None and not task.done():
+            task.cancel()
 
     task = asyncio.create_task(_run_voice_pipeline(transport, api_key))
     _webrtc_tasks.add(task)
-    task.add_done_callback(_webrtc_tasks.discard)
+    _webrtc_tasks_by_pc[pc_id] = task
+
+    def _voice_task_finished(done: asyncio.Task[None]) -> None:
+        _webrtc_tasks.discard(done)
+        if _webrtc_tasks_by_pc.get(pc_id) is done:
+            _webrtc_tasks_by_pc.pop(pc_id, None)
+
+    task.add_done_callback(_voice_task_finished)
 
     return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=pc_id)
 

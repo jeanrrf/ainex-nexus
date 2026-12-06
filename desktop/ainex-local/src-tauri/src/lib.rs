@@ -1,16 +1,38 @@
+use std::fs::{create_dir_all, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{command, generate_context, Manager, RunEvent, State};
+use serde::{Deserialize, Serialize};
+use tauri::{command, generate_context, AppHandle, Manager, RunEvent, State};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 struct BackendState {
   child: Mutex<Option<Child>>,
+  session_token: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BackendRequest {
+  method: String,
+  path: String,
+  body: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct BackendResponse {
+  status: u16,
+  body: String,
+}
+
+fn new_session_token() -> Result<String, String> {
+  let mut bytes = [0u8; 32];
+  getrandom::fill(&mut bytes).map_err(|err| format!("falha ao gerar token de sessão: {err}"))?;
+  Ok(hex::encode(bytes))
 }
 
 fn find_project_root() -> Option<PathBuf> {
@@ -51,11 +73,12 @@ fn resolve_python(project_root: &Path) -> PathBuf {
   PathBuf::from("python")
 }
 
-fn fetch_backend_health() -> Option<serde_json::Value> {
+fn fetch_backend_health(token: Option<&str>) -> Option<serde_json::Value> {
   let addr: SocketAddr = "127.0.0.1:7860".parse().ok()?;
   let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
   let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
-  let req = "GET /health HTTP/1.1\r\nHost: 127.0.0.1:7860\r\nConnection: close\r\n\r\n";
+  let auth = token.map(|value| format!("X-Ainex-Session: {value}\r\n")).unwrap_or_default();
+  let req = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:7860\r\n{auth}Connection: close\r\n\r\n");
   stream.write_all(req.as_bytes()).ok()?;
 
   let mut response = String::new();
@@ -64,9 +87,34 @@ fn fetch_backend_health() -> Option<serde_json::Value> {
   serde_json::from_str(body.trim()).ok()
 }
 
+fn backend_http_request(token: &str, request: BackendRequest) -> Result<BackendResponse, String> {
+  let allowed_path = request.path.starts_with("/memories")
+    || request.path == "/chat/text"
+    || request.path == "/rtvi/signal";
+  if !allowed_path || !matches!(request.method.as_str(), "GET" | "POST" | "PUT" | "DELETE") {
+    return Err("rota ou método não permitido".to_string());
+  }
+  let body = request.body.unwrap_or_default();
+  let addr: SocketAddr = "127.0.0.1:7860".parse().map_err(|err| err.to_string())?;
+  let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+    .map_err(|err| format!("backend indisponível: {err}"))?;
+  stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|err| err.to_string())?;
+  let req = format!(
+    "{} {} HTTP/1.1\r\nHost: 127.0.0.1:7860\r\nX-Ainex-Session: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+    request.method, request.path, token, body.as_bytes().len(), body
+  );
+  stream.write_all(req.as_bytes()).map_err(|err| err.to_string())?;
+  let mut response = String::new();
+  stream.read_to_string(&mut response).map_err(|err| err.to_string())?;
+  let status = response.split_whitespace().nth(1).and_then(|value| value.parse::<u16>().ok()).ok_or_else(|| "resposta HTTP inválida".to_string())?;
+  let response_body = response.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+  Ok(BackendResponse { status, body: response_body })
+}
+
 #[command]
-async fn start_backend(state: State<'_, BackendState>) -> Result<String, String> {
-  if fetch_backend_health().is_some() {
+async fn start_backend(app: AppHandle, state: State<'_, BackendState>) -> Result<String, String> {
+  let existing_token = state.session_token.lock().map_err(|err| err.to_string())?.clone();
+  if fetch_backend_health(existing_token.as_deref()).is_some() {
     return Ok("backend já está em execução".to_string());
   }
 
@@ -82,15 +130,22 @@ async fn start_backend(state: State<'_, BackendState>) -> Result<String, String>
     .ok_or_else(|| "diretório core/ainex-core não encontrado".to_string())?;
   let python_bin = resolve_python(&project_root);
   let python_src = project_root.join("core").join("ainex-core").join("src");
+  let token = new_session_token()?;
+  let log_dir = app.path().app_local_data_dir().map_err(|err| format!("diretório de logs indisponível: {err}"))?.join("logs");
+  create_dir_all(&log_dir).map_err(|err| format!("falha ao criar diretório de logs: {err}"))?;
+  let log_file = OpenOptions::new().create(true).append(true).open(log_dir.join("backend.log")).map_err(|err| format!("falha ao abrir backend.log: {err}"))?;
+  let error_file = log_file.try_clone().map_err(|err| format!("falha ao duplicar backend.log: {err}"))?;
 
   let mut cmd = Command::new(&python_bin);
   cmd
     .args(["-m", "ainex_core.bot", "--server"])
     .current_dir(&project_root)
     .env("PYTHONPATH", &python_src)
+    .env("AINEX_SESSION_TOKEN", &token)
+    .env("PYTHONUNBUFFERED", "1")
     .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    .stdout(Stdio::from(log_file))
+    .stderr(Stdio::from(error_file));
 
   #[cfg(target_os = "windows")]
   {
@@ -103,6 +158,7 @@ async fn start_backend(state: State<'_, BackendState>) -> Result<String, String>
     .map_err(|e| format!("falha ao iniciar backend Python ({}): {}", python_bin.display(), e))?;
 
   *child_guard = Some(child);
+  *state.session_token.lock().map_err(|err| err.to_string())? = Some(token);
   Ok("backend iniciado com sucesso".to_string())
 }
 
@@ -112,6 +168,7 @@ async fn stop_backend(state: State<'_, BackendState>) -> Result<String, String> 
   if let Some(mut child) = child_guard.take() {
     let _ = child.kill();
     let _ = child.wait();
+    *state.session_token.lock().map_err(|err| err.to_string())? = None;
     Ok("backend encerrado com sucesso".to_string())
   } else {
     Ok("backend não estava em execução".to_string())
@@ -119,8 +176,9 @@ async fn stop_backend(state: State<'_, BackendState>) -> Result<String, String> 
 }
 
 #[command]
-async fn health_check() -> Result<serde_json::Value, String> {
-  match fetch_backend_health() {
+async fn health_check(state: State<'_, BackendState>) -> Result<serde_json::Value, String> {
+  let token = state.session_token.lock().map_err(|err| err.to_string())?.clone();
+  match fetch_backend_health(token.as_deref()) {
     Some(val) => Ok(val),
     None => Ok(serde_json::json!({
       "status": "offline",
@@ -129,12 +187,19 @@ async fn health_check() -> Result<serde_json::Value, String> {
   }
 }
 
+#[command]
+async fn backend_request(state: State<'_, BackendState>, request: BackendRequest) -> Result<BackendResponse, String> {
+  let token = state.session_token.lock().map_err(|err| err.to_string())?.clone().ok_or_else(|| "backend não possui sessão ativa".to_string())?;
+  backend_http_request(&token, request)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app = tauri::Builder::default()
     .plugin(tauri_plugin_shell::init())
     .manage(BackendState {
       child: Mutex::new(None),
+      session_token: Mutex::new(None),
     })
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -146,7 +211,7 @@ pub fn run() {
       }
       Ok(())
     })
-    .invoke_handler(tauri::generate_handler![start_backend, stop_backend, health_check])
+    .invoke_handler(tauri::generate_handler![start_backend, stop_backend, health_check, backend_request])
     .build(generate_context!())
     .expect("error while building tauri application");
 
@@ -159,6 +224,9 @@ pub fn run() {
           let _ = child.wait();
         }
       };
+      if let Ok(mut token) = state.session_token.lock() {
+        *token = None;
+      }
     }
   });
 }

@@ -9,8 +9,14 @@ from ainex_core.bot import app
 
 
 @pytest.fixture
-def client():
-    with TestClient(app, base_url="http://127.0.0.1:7860", client=("127.0.0.1", 50000)) as c:
+def client(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("AINEX_SESSION_TOKEN", "test-session-token")
+    with TestClient(
+        app,
+        base_url="http://127.0.0.1:7860",
+        client=("127.0.0.1", 50000),
+        headers={"X-Ainex-Session": "test-session-token"},
+    ) as c:
         yield c
 
 

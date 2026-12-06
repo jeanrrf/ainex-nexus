@@ -50,7 +50,7 @@ def register_safe_capabilities(registry: CapabilityRegistry) -> None:
 
 
 def _search_memory(params: dict[str, Any]) -> dict[str, Any]:
-    results = _get_store().search(query=params["query"], limit=20)
+    results = _get_store().search(query=params["query"], state="approved", limit=20)
     return {
         "results": [
             {

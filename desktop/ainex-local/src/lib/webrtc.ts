@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+
 /**
  * Cliente WebRTC/RTVI para conexão com o backend Pipecat da AINEX.
  */
@@ -273,39 +275,40 @@ export class AinexWebRTC {
       const offer = await this.pc.createOffer({ offerToReceiveAudio: true });
       await this.pc.setLocalDescription(offer);
 
-      const signalRes = await fetch('http://127.0.0.1:7860/rtvi/signal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sdp: offer.sdp,
-          type: offer.type,
-          pc_id: this.pcId,
-        }),
+      const signalData = await invoke<{ status: number; body: string }>('backend_request', {
+        request: {
+          method: 'POST',
+          path: '/rtvi/signal',
+          body: JSON.stringify({
+            sdp: offer.sdp,
+            type: offer.type,
+            pc_id: this.pcId,
+          }),
+        },
       });
 
-      if (!signalRes.ok) {
-        const errBody = await signalRes.text().catch(() => '');
-        throw new Error(`Falha na sinalização (${signalRes.status}): ${errBody}`);
+      if (signalData.status < 200 || signalData.status >= 300) {
+        throw new Error(`Falha na sinalização (${signalData.status}): ${signalData.body}`);
       }
 
-      const signalData = (await signalRes.json()) as {
+      const signal = JSON.parse(signalData.body) as {
         sdp: string;
         type: RTCSdpType;
         pc_id?: string;
         candidates?: RTCIceCandidateInit[];
       };
 
-      if (signalData.pc_id) {
-        this.pcId = signalData.pc_id;
+      if (signal.pc_id) {
+        this.pcId = signal.pc_id;
       }
 
       await this.pc.setRemoteDescription({
-        sdp: signalData.sdp,
-        type: signalData.type,
+        sdp: signal.sdp,
+        type: signal.type,
       });
 
-      if (signalData.candidates) {
-        for (const candidate of signalData.candidates) {
+      if (signal.candidates) {
+        for (const candidate of signal.candidates) {
           await this.pc.addIceCandidate(candidate);
         }
       }
