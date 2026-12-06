@@ -7,9 +7,9 @@ Future adapters (e.g. PostgreSQL + pgvector) can implement this same interface.
 
 from __future__ import annotations
 
+import builtins
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ class MemoryAdapter:
         scope: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> List[MemoryRecord]:
+    ) -> builtins.list[MemoryRecord]:
         """List memories with optional filters."""
         raise NotImplementedError
 
@@ -107,7 +107,7 @@ class MemoryAdapter:
         state: str | None = None,
         scope: str | None = None,
         limit: int = 20,
-    ) -> List[MemorySearchResult]:
+    ) -> builtins.list[MemorySearchResult]:
         """Full-text search over memory content."""
         raise NotImplementedError
 
@@ -148,7 +148,9 @@ class MemoryAdapter:
     @staticmethod
     def validate_confidence(confidence: float) -> None:
         if not 0.0 <= confidence <= 1.0:
-            raise ValueError(f"Confidence must be between 0.0 and 1.0, got {confidence}")
+            raise ValueError(
+                f"Confidence must be between 0.0 and 1.0, got {confidence}"
+            )
 
     @staticmethod
     def validate_relevance(relevance: float) -> None:

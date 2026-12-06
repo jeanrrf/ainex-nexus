@@ -1,8 +1,0 @@
-{
-  "identifier": "backend",
-  "description": "Capability para gerenciamento do backend Python da AINEX",
-  "windows": ["main"],
-  "permissions": [
-    "core:default"
-  ]
-}

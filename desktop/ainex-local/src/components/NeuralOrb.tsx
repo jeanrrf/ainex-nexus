@@ -70,25 +70,7 @@ const fragmentShader = `
 
   void main() {
     vec2 imageUv = vUv;
-    bool contain = uMode > 1.5;
-
-    if (contain) {
-      if (uTextureAspect > uScreenAspect) {
-        float visibleHeight = uScreenAspect / uTextureAspect;
-        imageUv.y = (vUv.y - 0.5) / visibleHeight + 0.5;
-        if (imageUv.y < 0.0 || imageUv.y > 1.0) {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-          return;
-        }
-      } else {
-        float visibleWidth = uTextureAspect / uScreenAspect;
-        imageUv.x = (vUv.x - 0.5) / visibleWidth + 0.5;
-        if (imageUv.x < 0.0 || imageUv.x > 1.0) {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-          return;
-        }
-      }
-    } else if (uTextureAspect > uScreenAspect) {
+    if (uTextureAspect > uScreenAspect) {
       float visibleWidth = uScreenAspect / uTextureAspect;
       imageUv.x = (vUv.x - 0.5) * visibleWidth + 0.5;
     } else {
@@ -100,24 +82,27 @@ const fragmentShader = `
     float radius = length(local);
     float orbMask = 1.0 - smoothstep(0.39, 0.62, radius);
     float ringMask = 1.0 - smoothstep(0.025, 0.15, abs(radius - 0.43));
-    float activity = max(uActivity, uAudio);
+    float audioMotion = smoothstep(0.02, 0.7, uAudio);
+    float activity = max(uActivity, audioMotion * 0.5);
 
     float waveA = sin(local.x * 19.0 + local.y * 13.0 + uTime * (0.7 + activity * 1.4));
     float waveB = cos(local.y * 22.0 - local.x * 16.0 - uTime * (0.5 + activity * 1.1));
     float waveC = sin((local.x - local.y) * 31.0 + uTime * 0.65);
     float modeMotion = uMode < 0.5 ? 0.72 : (uMode < 1.5 ? 0.38 : (uMode < 2.5 ? 1.28 : 0.54));
-    float motion = (0.0035 + activity * (0.012 + uAudio * 0.012)) * modeMotion;
+    float motion = (0.0025 + activity * 0.006 + audioMotion * 0.004) * modeMotion;
     vec2 direction = vec2(waveA + waveB * 0.55, waveB - waveC * 0.45);
     float mask = uMode > 2.5 ? ringMask : orbMask;
     imageUv += direction * motion * mask * vec2(1.0 / uTextureAspect, 1.0);
 
     vec4 color = texture2D(uMap, clamp(imageUv, 0.001, 0.999));
-    float pulse = 1.0 + activity * 0.12 + uAudio * 0.2;
+    // Keep audio response local to the orb/ring; never flash the full viewport.
+    float visualMask = uMode > 2.5 ? ringMask : orbMask;
+    float pulse = 1.0 + (activity * 0.03 + audioMotion * 0.02) * visualMask;
     color.rgb *= pulse;
 
     if (uMode > 2.5) {
       vec3 haloColor = mix(vec3(0.42, 0.22, 1.0), vec3(0.12, 0.78, 1.0), smoothstep(-0.2, 0.38, local.x));
-      color.rgb += haloColor * ringMask * (0.025 + activity * 0.08 + uAudio * 0.14);
+      color.rgb += haloColor * ringMask * (0.02 + activity * 0.045 + audioMotion * 0.06);
     }
 
     gl_FragColor = vec4(color.rgb, 1.0);
@@ -189,7 +174,7 @@ function OrbImage({ visual, state, audioLevel }: { visual: OrbVisual; state: Orb
 
 export default function NeuralOrb({ state = 'idle', audioLevel = 0, visual = 'flow' }: NeuralOrbProps) {
   return (
-    <div className="absolute inset-0 h-full w-full overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
+      <div className="absolute inset-x-0 top-0 bottom-20 overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
       <Canvas
         orthographic
         camera={{ position: [0, 0, 1], left: -1, right: 1, top: 1, bottom: -1, near: 0.1, far: 10 }}

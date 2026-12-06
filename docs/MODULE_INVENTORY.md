@@ -1,79 +1,63 @@
-# MODULE_INVENTORY.md — Inventário e classificação de módulos
+# Inventário vigente de módulos
 
-Classificação: ESSENCIAL | ÚTIL | REDUNDANTE | NÃO UTILIZADO | INCOMPLETO | OBSOLETO | EXPERIMENTAL
+Inventário baseado nos arquivos versionados da branch. Pastas ignoradas (`.venv`, `node_modules`, `data`, `dist`, caches e saídas de compilação) não são componentes do produto.
 
-## Backend Python (poc/mission-005-pipecat-voice/)
+## Aplicativo desktop
 
-| Módulo | Responsabilidade | Classificação | Justificativa |
-|---|---|---|---|
-| `bot.py` | FastAPI app, pipeline Pipecat, `/health`, `/chat/text`, MemoryContextProcessor, LatencyProcessor | ESSENCIAL | Core do backend; pipeline de voz ativo. |
-| `memory_api.py` | REST `/memories`, build_memory_context, integração com Memory Core | ESSENCIAL | Usado pelo bot.py e pela UI de memória. |
-| `start.ps1` | Inicialização do backend, health check, logs | ESSENCIAL | Script operacional de início. |
-| `stop.ps1` | Encerramento do backend por PID | ESSENCIAL | Script operacional de parada. |
-| `requirements-lock.txt` | Snapshot de dependências Python | ESSENCIAL | Reprodução do ambiente. |
+| Caminho | Responsabilidade | Ativo |
+|---|---|---|
+| `desktop/ainex-local/src-tauri/src/main.rs`, `src/lib.rs` | Aplicação Tauri, ciclo de vida do backend e comandos `start_backend`, `stop_backend`, `health_check`. | Sim |
+| `src-tauri/tauri.conf.json`, `capabilities/default.json` | Janela, CSP, bundle e permissões Tauri necessárias. | Sim |
+| `src-tauri/Cargo.toml`, `Cargo.lock`, `build.rs` | Dependências Rust e compilação do desktop. | Sim |
+| `src-tauri/icons/` | Ícones incluídos nos pacotes desktop. | Sim |
+| `src-tauri/backend/` | Scripts do antigo wrapper sidecar; foram removidos porque o Rust inicia o módulo Python diretamente. | Removido |
+| `index.html`, `src/main.tsx`, `src/App.tsx` | Inicialização e interface React. | Sim |
+| `src/components/DrawerMenu.tsx` | Menu e navegação do aplicativo. | Sim |
+| `src/components/NeuralOrb.tsx` | Orbs selecionáveis e visualização neural com animação. | Sim |
+| `src/lib/api.ts`, `src/lib/webrtc.ts` | Comunicação HTTP com o backend e transporte WebRTC/RTVI. | Sim |
+| `src/index.css`, `tailwind.config.js`, `postcss.config.js` | Estilos globais e pipeline CSS. | Sim |
+| `tsconfig*.json`, `vite.config.ts`, `package.json`, `package-lock.json` | Tipos, build, scripts e dependências frontend. | Sim |
+| `public/orbs/` | Quatro variantes e miniaturas usadas pelo seletor de aparência. | Sim |
 
-## Frontend (poc/mission-007-ainex-ui/)
+## Backend, memória e governança
 
-| Módulo | Responsabilidade | Classificação | Justificativa |
-|---|---|---|---|
-| `public/index.html` | HTML da interface AINEX (abas, chat, memória, métricas) | ESSENCIAL | Ponto de entrada da UI. |
-| `src/main.js` | Ponto de entrada JS, bundle esbuild | ESSENCIAL | Entry point do build. |
-| `src/rtvi-adapter.js` | LatencyTracker, AinexVoiceSession, patch áudio binário | ESSENCIAL | Ponte UI ↔ RTVI/WebRTC. |
-| `src/session-state.js` | Máquina de estados da sessão (IDLE→CONNECTED→…) | ESSENCIAL | Gestão de estados da conversa. |
-| `src/style.css` | Estilos da UI (aura neural, abas, responsivo) | ESSENCIAL | Apresentação visual. |
-| `scripts/build.mjs` | Build esbuild (index.html + main.js → dist/) | ESSENCIAL | Gera assets servidos pelo backend. |
-| `package.json` | Dependências npm e scripts | ESSENCIAL | Define @pipecat-ai/client-js, small-webrtc-transport, esbuild. |
-| `dist/` | Assets gerados (app.js, app.css, index.html) | ÚTIL | Artefato de build; servido pelo StaticFiles. |
-| `tests/session-state.test.js` | Testes de máquina de estados | ESSENCIAL | Cobertura de regressão do frontend. |
-| `tests/test_frontend_routes.py` | Testes FastAPI/TestClient de rotas estáticas | ESSENCIAL | Cobertura de regressão do backend. |
-| `node_modules/` | Dependências npm instaladas | ESSENCIAL | Necessário para build/teste. |
+| Caminho | Responsabilidade | Ativo |
+|---|---|---|
+| `core/ainex-core/src/ainex_core/bot.py` | FastAPI, proteção de host/origem, chat e pipeline de voz Pipecat/NVIDIA. | Sim |
+| `core/ainex-core/src/ainex_core/memory_api.py` | Rotas REST e construção do contexto de memória para Pipecat. | Sim |
+| `memory_adapter.py`, `memory_store.py` | Contratos e implementação SQLiteMemoryStore (WAL, FTS5, migrações). | Sim |
+| `memory_store.py` e `migrations/001_initial_schema.sql` | Schema versionado do Memory Core incluído no pacote instalável. | Sim |
+| `governance/models.py`, `governance/store.py` | Contratos estáveis e persistência SQLite dos controles. | Sim |
+| `capabilities/registry.py`, `capabilities/builtins.py` | Allow-list, validação de schemas e capacidade `memory.search`. | Sim |
+| `permissions/engine.py` | Permissões persistentes, revogáveis e verificadas por escopo. | Sim |
+| `approvals/engine.py` | Aprovação exata, validade e consumo atômico de uso único. | Sim |
+| `audit/engine.py` | Registro de decisões e resultados sem credenciais nos logs. | Sim |
+| `agent_runtime/runtime.py` | Orquestração de autorização, aprovação, execução limitada, timeout e auditoria. | Sim |
+| `core/ainex-core/pyproject.toml` | Dependências base e extras `voice`/`dev`, metadados e build Python. | Sim |
+| `core/ainex-core/main.py` | Aplicação de memória isolada, duplicava um backend que já não é ponto de entrada do desktop. | Removido |
+| `core/ainex-core/requirements*.txt` | Listas duplicadas de dependências; consolidadas no `pyproject.toml`. | Removido |
+| `start_backend.py` | Inicialização auxiliar do backend para desenvolvimento local. | Sim |
 
-## Memory Core (poc/mission-008-memory/)
+## Testes e ferramentas
 
-| Módulo | Responsabilidade | Classificação | Justificativa |
-|---|---|---|---|
-| `memory_store.py` | SQLiteMemoryStore: CRUD, FTS5, migrações, backup/restore | ESSENCIAL | Camada de dados do Memory Core. |
-| `memory_adapter.py` | Interface abstrata MemoryAdapter | ESSENCIAL | Contrato para futuras implementações. |
-| `migrations/001_create_memories.sql` | Migração v1: tabelas, FTS5, triggers, CHECK constraints | ESSENCIAL | Schema do banco de memória. |
-| `tests/test_memory_store.py` | 9 testes unitários | ESSENCIAL | Cobertura do Memory Core. |
-| `README.md` | Documentação do Memory Core | ÚTIL | Documentação específica do módulo. |
+| Caminho | Responsabilidade |
+|---|---|
+| `core/ainex-core/tests/test_api.py` | Health, API de memória, origem local e validação de chat. |
+| `tests/test_governance.py` | Permissões, aprovação, runtime e auditoria. |
+| `tests/test_governance_hardening.py` | Aprovação exata, concorrência, schemas, saída, timeout e Memory Core. |
+| `scripts/quality.mjs` | Rotina portátil de lint, formato, testes, compileall e build React. |
 
-## Capability & Governance Core (core/ainex-core/src/ainex_core/)
+## Documentação vigente
 
-| Módulo | Responsabilidade | Classificação | Justificativa |
-|---|---|---|---|
-| `governance/models.py` | Contratos imutáveis de capacidade, contexto, permissão, aprovação e auditoria | ESSENCIAL | Base compartilhada entre os engines |
-| `governance/store.py` | SQLite WAL para permissões, aprovações e auditoria | ESSENCIAL | Persistência transacional local |
-| `capabilities/registry.py` | Allow-list, recursos/operações e validação recursiva de schemas | ESSENCIAL | Impede execução fora dos limites declarados |
-| `capabilities/builtins.py` | Integração de `memory.search` com o Memory Core real | ESSENCIAL | Única capacidade concreta registrada atualmente |
-| `permissions/engine.py` | Concessão, revogação e autorização granular | ESSENCIAL | Política persistente e auditável |
-| `approvals/engine.py` | Aprovação exata, expiração e consumo atômico de uso único | ESSENCIAL | Proteção contra replay e concorrência |
-| `audit/engine.py` | Registro sanitizado de decisões e resultados | ESSENCIAL | Rastreabilidade sem payloads secretos |
-| `agent_runtime/runtime.py` | Orquestração segura, timeout cooperativo e validação de saída | ESSENCIAL | Separação entre texto do modelo e execução real |
-| `tests/test_governance*.py` | Testes de segurança, concorrência, schemas, timeout e Memory Core | ESSENCIAL | Evidência automatizada da fundação |
+- `README.md`: visão do produto e inicialização rápida.
+- `DEVELOPMENT.md`: instalação e verificação técnica.
+- `OPERATIONS.md`: inicialização, encerramento, diagnóstico e dados locais.
+- `docs/ARCHITECTURE.md`: desenho atual e limites das integrações.
+- `TECHNICAL_DEBT.md`: limitações e riscos ainda abertos.
+- `docs/MISSION-010-NEURAL-ORB-REPORT.md`, relatórios das missões 011, R1 e R2: decisões e entregas que continuam relevantes.
+- `docs/research/VOICE_KNOWLEDGE_BASE.md` e esquema/feedback JSONL: evidência histórica de voz preservada, não ponto de entrada ou arquitetura atual.
+- `CHANGELOG.md`: histórico das alterações.
 
-## Documentação (docs/)
+## Remoções R2
 
-| Módulo | Responsabilidade | Classificação | Justificativa |
-|---|---|---|---|
-| `ARCHITECTURE.md` | Mapa de arquitetura atual | ESSENCIAL | Criado na Missão 008-A. |
-| `MODULE_INVENTORY.md` | Inventário e classificação de módulos | ESSENCIAL | Criado na Missão 008-A. |
-| `report-008.md` | Relatório da Missão 008 (Memory Core) | ÚTIL | Registro histórico. |
-| `security-tests-008.md` | Testes e segurança da Missão 008 | ÚTIL | Registro histórico. |
-| `recording-policy-008.md` | Política de gravação de áudio | ÚTIL | Política de privacidade. |
-| `research/MISSION_002_*.md` a `MISSION_007_*.md` | Relatórios de missões anteriores | ÚTIL | Histórico operacional. |
-| `research/VOICE_KNOWLEDGE_BASE.md` | Base de conhecimento de voz | ÚTIL | Conhecimento consolidado de voz. |
-
-## Classificação sumária
-
-- ESSENCIAL: 18 módulos
-- ÚTIL: 8 módulos
-- REDUNDANTE: 0
-- NÃO UTILIZADO: 0
-- INCOMPLETO: 0
-- OBSOLETO: 0
-- EXPERIMENTAL: 0
-
-## Módulos preservados
-
-Nenhum módulo foi removido. Todos os componentes ativos foram preservados. O Playground `/client/` permanece disponível como interface original da Pipecat.
+Foram removidos o app FastAPI de memória separado, wrappers `.bat`/`.sh` sem chamadas, a capability Tauri duplicada, a dependência `tauri-plugin-shell` sem uso, listas de dependências duplicadas e três relatórios antigos que descreviam caminhos de POC já eliminados. O link Git quebrado para o upstream de pesquisa também foi removido: não havia `.gitmodules`, checkout ou referência de execução. `Cargo.lock`, `package-lock.json`, migrações, ícones, orbs e dados locais ignorados foram preservados.

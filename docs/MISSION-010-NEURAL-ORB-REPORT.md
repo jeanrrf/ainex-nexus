@@ -1,5 +1,7 @@
 # MISSÃO 010 — AINEX LOCAL / Neural Orb Interface
 
+> Este relatório preserva o histórico da implementação. Os caminhos `poc/` abaixo eram os da missão na época; a interface vigente está em `desktop/ainex-local/src/components/NeuralOrb.tsx`.
+
 ## 1. Objetivo e resultado
 
 Refatorar a tela principal da interface existente para uma experiência desktop

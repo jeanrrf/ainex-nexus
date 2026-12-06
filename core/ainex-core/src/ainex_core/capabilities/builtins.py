@@ -20,7 +20,9 @@ def register_safe_capabilities(registry: CapabilityRegistry) -> None:
                 "type": "object",
                 "required": ["query"],
                 "additionalProperties": False,
-                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 500}},
+                "properties": {
+                    "query": {"type": "string", "minLength": 1, "maxLength": 500}
+                },
             },
             output_schema={
                 "type": "object",
@@ -71,4 +73,3 @@ def _search_memory(params: dict[str, Any]) -> dict[str, Any]:
             for item in results
         ]
     }
-

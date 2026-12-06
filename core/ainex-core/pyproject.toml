@@ -1,7 +1,7 @@
 [project]
 name = "ainex-core"
 version = "0.1.0"
-description = "AINEX LOCAL Memory Core — Python backend with SQLite persistence"
+description = "AINEX NEXUS governance, voice and SQLite memory backend"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.115.0",
@@ -11,9 +11,13 @@ dependencies = [
 
 [project.optional-dependencies]
 voice = [
-    "pipecat-ai[webrtc,nvidia]>=0.5.0",
+    "pipecat-ai[webrtc,nvidia]>=1.18.0",
     "nvidia-riva-client>=2.19.0",
     "openai>=1.50.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
 ]
 
 [build-system]
@@ -23,3 +27,6 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["ainex_core*"]
+
+[tool.setuptools.package-data]
+ainex_core = ["migrations/*.sql"]

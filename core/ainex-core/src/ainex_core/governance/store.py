@@ -62,7 +62,9 @@ class GovernanceStore:
 
     @staticmethod
     def encode(value: Any) -> str:
-        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
 
     def close(self) -> None:
         with self._lock:

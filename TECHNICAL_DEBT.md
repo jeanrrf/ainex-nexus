@@ -1,132 +1,33 @@
-# TECHNICAL_DEBT.md — Débitos técnicos e pendências
+# Limitações técnicas vigentes
 
-## P1 — Pydantic V1 `@validator` deprecated
+## P1 — Cancelamento de handlers Python não é forçado
 
-**Status:** CORRIGIDO
+**Estado:** conhecido e documentado.
 
-**Descrição:** memory_api.py usava `@validator` (Pydantic V1) em 4 locais, gerando warnings `PydanticDeprecatedSince20`.
+`AgentRuntime` executa handlers em um pool limitado de quatro threads para não bloquear o event loop. Ao exceder o timeout, sinaliza o `CancellationToken`, responde com `ExecutionTimeoutError` e audita `timeout_pending`. Um handler que respeita o token pode encerrar seu próprio trabalho; Python não oferece encerramento seguro de threads. O callback acompanha o futuro da thread mesmo se o loop asyncio fechar e valida a saída tardia antes de auditá-la. A aplicação não afirma que uma operação pendente foi cancelada nem possui encerramento forçado isolado.
 
-**Correção:** Substituído por `@field_validator` com `mode="before"` em memory_api.py.
+**Próximo passo:** antes de registrar capacidades sensíveis ou destrutivas, executar handlers em subprocesso isolado com protocolo de cancelamento/encerramento e limites de recursos.
 
-**Evidência:** Testes executados sem warnings de Pydantic deprecated.
+## P2 — API local sem autenticação entre processos
 
----
+**Estado:** risco remanescente.
 
-## P2 — Nenhum requirements.txt na raiz do workspace
+O backend escuta apenas em loopback, valida hosts locais e restringe CORS/origens de mutações. Isso reduz acesso remoto e de páginas externas, mas processos locais podem chamar as rotas sem um token de sessão. Não usar a API para dados/ações sensíveis até estabelecer autenticação vinculada ao ciclo de vida do desktop.
 
-**Status:** PENDENTE
+## P3 — Runtime de capacidades ainda não conectado ao planejador de conversa
 
-**Descrição:** Não existe `requirements.txt` ou `pyproject.toml` na raiz. O único snapshot é `poc/mission-005-pipecat-voice/requirements-lock.txt`.
+**Estado:** intencional nesta missão.
 
-**Impacto:** Dificulta reprodução do ambiente em nível de workspace.
+O Capability Registry contém somente `memory.search`; a pipeline do modelo não despacha pedidos ao `AgentRuntime`. AINEX não deve afirmar que executou ferramentas com base apenas na geração de texto. A integração do planejador depende da futura interface de aprovações e de revisão de segurança.
 
-**Recomendação:** Criar `requirements.txt` na raiz apontando para o lock existente ou consolidando dependências diretas.
+## P4 — Chunk do frontend acima do limite recomendado pelo Vite
 
----
+**Estado:** build funcional com aviso.
 
-## P3 — Validação de voz ao vivo não executável sem NVIDIA_API_KEY
+O bundle JavaScript principal excede 500 kB minificado, em parte pelo renderizador Three.js. O build atual termina corretamente; divisão de código pode reduzir o carregamento inicial sem alterar a esfera.
 
-**Status:** RESOLVIDO
+## P5 — Build nativo do Tauri depende do ambiente Rust/Windows
 
-**Descrição:** O backend levanta `RuntimeError` se `NVIDIA_API_KEY` não estiver definida. A variável de ambiente está definida no sistema.
+**Estado:** validação registrada no relatório R2.
 
-**Correção aplicada:** Backend iniciado com sucesso com a credencial configurada. Health check confirma todos os serviços operacionais (ASR Parakeet, LLM Nemotron, TTS Magpie, WebRTC).
-
-**Resultado:** Pipeline de voz validado ao vivo. Não há mais bloqueio.
-
----
-
-## P4 — Warnings de tipo e importação em memory_api.py
-
-**Status:** CORRIGIDO
-
-**Descrição:** Método `from_result` movido para dentro da classe `MemoryRecordResponse` (ao lado de `from_record`). Bloco dinâmico com `# type: ignore[attr-defined]` removido.
-
-**Correção aplicada:** `memory_api.py` — `from_result` agora é um método de classe declarado normalmente. Sem supressão de type-check.
-
-**Resultado:** Corrigido. Type-check limpo sem `type: ignore` para este método.
-
----
-
-
-## P5 — Nenhuma ferramenta de qualidade configurada (lint/type-check/coverage)
-
-**Status:** CORRIGIDO
-
-**Descrição:** Criado `scripts/quality.mjs` com rotina reproduzível que executa:
-1. `mypy` nos módulos de memória (memory_adapter.py, memory_store.py, memory_api.py)
-2. `pytest` + `coverage` nos testes do Memory Core
-3. Relatório de cobertura (text + HTML)
-
-**Evidência:** Rotina executada com sucesso — mypy limpo, 9/9 testes passando, coverage 86% (memory_adapter 83%, memory_store 86%, testes 88%).
-
----
-
-## P13 — Erros mypy remanescentes (type-check)
-
-**Status:** CORRIGIDO
-
-**Descrição:** Todos os erros mypy corrigidos:
-- `memory_adapter.py`: `list[MemoryRecord]` → `List[MemoryRecord]`, `list[MemorySearchResult]` → `List[MemorySearchResult]`
-- `memory_store.py`: `list[MemoryRecord]` → `List[MemoryRecord]`, `list[MemorySearchResult]` → `List[MemorySearchResult]`; `create()` agora verifica `None` antes de retornar
-- `memory_api.py`: erros de iteração resolvidos indiretamente pelas correções de anotação acima
-
-**Evidência:** `mypy` relata "Success: no issues found in 3 source files".
-
----
-
-
-
-## P5 — Nenhuma ferramenta de qualidade configurada (lint/type-check/coverage)
-
-**Status:** PENDENTE
-
-**Descrição:** Não há `ruff`, `mypy`, `pyright` ou `coverage` configurados. Não há scripts padronizados de qualidade.
-
-**Impacto:** Não há verificação automática de qualidade de código.
-
-**Recomendação:** Instalar e configurar ruff (lint+format), mypy (type-check), pytest + coverage (testes).
-
----
-
-## P6 — Build do frontend gera dist/ sem limpeza prévia
-
-**Status:** CORRIGIDO
-
-**Descrição:** Adicionada limpeza do diretório `dist/` antes do build em `poc/mission-007-ainex-ui/scripts/build.mjs` usando `rm("dist", { recursive: true, force: true })` antes de `mkdir("dist", ...)`.
-
-**Resultado:** Build limpo garantido sem artefatos residuais.
-
----
-
-## P7 — `.gitignore` ausente na raiz do workspace
-
-**Status:** PENDENTE (verificação necessária)
-
-**Descrição:** Não foi confirmado se existe `.gitignore` na raiz.
-
-**Impacto:** Arquivos desnecessários (`.venv/`, `node_modules/`, `.env`, `data/`, `logs/`, `dist/`, `*.exe`) podem ser versionados.
-
-**Recomendação:** Verificar e criar `.gitignore` na raiz.
-
----
-
-## P8 — Nenhum teste de integração de ponta a ponta
-
-**Status:** PENDENTE
-
-**Descrição:** Não existem testes que cubram o fluxo completo de voz (ASR → LLM → TTS) sem áudio real.
-
-**Impacto:** Lacuna na cobertura de regressão do pipeline.
-
-**Recomendação:** Criar testes de integração estáticos (verificação de rotas, serialização, mensagens RTVI) sem áudio real.
-
----
-
-## Missão 011-R1 — endurecimento do Governance Core
-
-**Status:** IMPLEMENTADO E VALIDADO
-
-Foram corrigidos os riscos do commit-base `d344116`: aprovações agora comparam todos os campos operacionais e o digest; o runtime não substitui `execution_id`; o registry aplica `resources` e `operations`; o consumo e a decisão usam transições SQLite condicionais com verificação de `rowcount`; schemas recursivos validam objetos, arrays, enums, limites e saída; `memory.search` consulta o SQLite Memory Core real; parâmetros sensíveis são redigidos no banco de aprovação; e timeouts registram `timeout_pending` porque threads Python não oferecem cancelamento rígido. Handlers cooperativos podem observar `CancellationToken`.
-
-**Evidência:** 21 testes Python passaram, incluindo duas disputas concorrentes de aprovação, validação de saída, timeout cooperativo, replay, divergências de contexto e consulta real ao Memory Core. Ruff e compileall também passaram. O hard timeout de operações não cooperativas continua uma limitação explícita; operações sensíveis futuras deverão usar subprocesso isolado antes de receberem esse requisito.
+Compilar o frontend não comprova o empacotamento final. A compilação Tauri requer toolchain Rust e dependências de sistema adequadas no host.

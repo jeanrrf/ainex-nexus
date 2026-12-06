@@ -196,7 +196,6 @@ async fn backend_request(state: State<'_, BackendState>, request: BackendRequest
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app = tauri::Builder::default()
-    .plugin(tauri_plugin_shell::init())
     .manage(BackendState {
       child: Mutex::new(None),
       session_token: Mutex::new(None),

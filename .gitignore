@@ -22,7 +22,6 @@ Desktop.ini
 .vscode/
 
 # Installers grandes (não versionar executáveis)
-infrastructure/installers/
 *.exe
 
 # Artefatos de execução e logs (não versionar)
@@ -44,9 +43,6 @@ desktop/ainex-local/src-tauri/build_output.txt
 # Build artifacts do frontend Tauri (não versionar)
 desktop/ainex-local/dist/
 desktop/ainex-local/build_output.txt
-
-# Build artifacts do desktop antigo (não versionar)
-desktop/dist/
 
 # Dados locais do banco de memória (gerados em runtime)
 core/ainex-core/data/

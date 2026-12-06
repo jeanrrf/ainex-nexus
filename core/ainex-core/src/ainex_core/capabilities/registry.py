@@ -44,7 +44,14 @@ class CapabilityRegistry:
     def list(self) -> tuple[CapabilityDefinition, ...]:
         return tuple(item.model_copy(deep=True) for item in self._definitions.values())
 
-    def validate_request(self, capability_id: str, *, resource: str, operation: str, parameters: dict[str, Any]) -> CapabilityDefinition:
+    def validate_request(
+        self,
+        capability_id: str,
+        *,
+        resource: str,
+        operation: str,
+        parameters: dict[str, Any],
+    ) -> CapabilityDefinition:
         definition = self.get(capability_id)
         if not definition.enabled:
             raise CapabilityUnavailableError(f"Capability is disabled: {capability_id}")
@@ -55,19 +62,30 @@ class CapabilityRegistry:
         self.validate_parameters(capability_id, parameters)
         return definition
 
-    def validate_parameters(self, capability_id: str, parameters: dict[str, Any]) -> None:
+    def validate_parameters(
+        self, capability_id: str, parameters: dict[str, Any]
+    ) -> None:
         definition = self.get(capability_id)
-        _validate_schema(definition.input_schema, parameters, path="$", error_type=InvalidParametersError)
+        _validate_schema(
+            definition.input_schema,
+            parameters,
+            path="$",
+            error_type=InvalidParametersError,
+        )
 
     def validate_output(self, capability_id: str, value: Any) -> None:
         definition = self.get(capability_id)
-        _validate_schema(definition.output_schema, value, path="$", error_type=InvalidParametersError)
+        _validate_schema(
+            definition.output_schema, value, path="$", error_type=InvalidParametersError
+        )
 
     def __iter__(self) -> Iterator[CapabilityDefinition]:
         return iter(self._definitions.values())
 
 
-def _validate_schema(schema: dict[str, Any], value: Any, *, path: str, error_type: type[ValueError]) -> None:
+def _validate_schema(
+    schema: dict[str, Any], value: Any, *, path: str, error_type: type[ValueError]
+) -> None:
     expected = schema.get("type")
     if isinstance(expected, list):
         if not any(_matches_type(item, value) for item in expected):
@@ -77,7 +95,9 @@ def _validate_schema(schema: dict[str, Any], value: Any, *, path: str, error_typ
         "object": isinstance(value, dict),
         "array": isinstance(value, list),
         "string": isinstance(value, str),
-        "number": isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value),
+        "number": isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value),
         "integer": isinstance(value, int) and not isinstance(value, bool),
         "boolean": isinstance(value, bool),
         "null": value is None,
@@ -107,7 +127,12 @@ def _validate_schema(schema: dict[str, Any], value: Any, *, path: str, error_typ
                 raise error_type(f"{path} has unknown fields: {', '.join(unknown)}")
         for name, child in value.items():
             if name in properties:
-                _validate_schema(properties[name], child, path=f"{path}.{name}", error_type=error_type)
+                _validate_schema(
+                    properties[name],
+                    child,
+                    path=f"{path}.{name}",
+                    error_type=error_type,
+                )
     if isinstance(value, list):
         if "minItems" in schema and len(value) < schema["minItems"]:
             raise error_type(f"{path} has fewer than minItems")
@@ -115,7 +140,12 @@ def _validate_schema(schema: dict[str, Any], value: Any, *, path: str, error_typ
             raise error_type(f"{path} has more than maxItems")
         if "items" in schema:
             for index, item in enumerate(value):
-                _validate_schema(schema["items"], item, path=f"{path}[{index}]", error_type=error_type)
+                _validate_schema(
+                    schema["items"],
+                    item,
+                    path=f"{path}[{index}]",
+                    error_type=error_type,
+                )
 
 
 def _matches_type(expected: str, value: Any) -> bool:
@@ -126,7 +156,11 @@ def _matches_type(expected: str, value: Any) -> bool:
     if expected == "string":
         return isinstance(value, str)
     if expected == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        )
     if expected == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if expected == "boolean":
