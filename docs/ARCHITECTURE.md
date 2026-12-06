@@ -185,3 +185,22 @@ máximo de 1,5. `ResizeObserver`, `visibilitychange`, `prefers-reduced-motion` e
 - Não há persistência de áudio ou transcrições.
 - Não há Memory Core com embeddings (apenas FTS5 textual).
 - Validação de voz ao vivo requer `NVIDIA_API_KEY` configurada pelo usuário.
+
+## 10. Missão 011 — Capability & Governance Core
+
+O código efetivamente ativo em `core/ainex-core/src/ainex_core/` agora inclui uma camada de governança independente do pipeline de voz:
+
+| Módulo | Responsabilidade |
+|---|---|
+| `governance` | Contratos imutáveis e `GovernanceStore` SQLite compartilhado |
+| `capabilities` | Registry allow-list, schemas de entrada e handlers explícitos |
+| `permissions` | Autorização persistente por sujeito, capacidade, recurso, operação e escopo |
+| `approvals` | Aprovação explícita, expiração, digest de parâmetros e consumo único |
+| `audit` | Eventos de política e execução, com erro sanitizado |
+| `agent_runtime` | Registry → permissão → aprovação → handler com timeout → auditoria |
+
+Os níveis de risco são `read`, `reversible`, `sensitive` e `destructive`. Operações sensíveis ou destrutivas exigem aprovação explícita; silêncio nunca aprova. O runtime executa somente handlers registrados pelo código e não fornece PowerShell, terminal, shell ou acesso genérico ao sistema de arquivos.
+
+O contrato principal para a futura Central de Controle React é `AgentRuntime.execute()` junto com `CapabilityRegistry.list()`, `PermissionEngine` e `ApprovalEngine`. Nenhuma capacidade fictícia foi adicionada à interface.
+
+O pipeline Pipecat/NVIDIA e o Memory Core não foram modificados. A documentação histórica desta seção ainda contém referências à interface vanilla/esbuild e ao limite “não há autenticação/autorização”; essas linhas descrevem missões antigas e devem ser consolidadas em uma revisão documental posterior. A governança implementada nesta missão é autorização interna de capacidades, não autenticação de identidade externa.
