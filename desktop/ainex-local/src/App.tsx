@@ -82,6 +82,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [textInput, setTextInput] = useState('');
   const [latency, setLatency] = useState<LatencyMetrics>({});
+  const [latencyUpdatedAt, setLatencyUpdatedAt] = useState<number | null>(null);
   const [rtviEvents, setRtviEvents] = useState<string[]>([]);
 
   // Memory state
@@ -234,7 +235,10 @@ export default function App() {
       client.onTranscript((text, final, role) => {
         if (final && text.trim()) pushMessage(role, text.trim());
       });
-      client.onLatency((m) => setLatency((prev) => ({ ...prev, ...m })));
+      client.onLatency((m) => {
+        setLatency((prev) => ({ ...prev, ...m }));
+        setLatencyUpdatedAt(Date.now());
+      });
       client.onEvent((ev) => setRtviEvents((prev) => [ev, ...prev].slice(0, 15)));
       client.onError((errMsg) => {
         setOrbState('error');
@@ -600,7 +604,11 @@ export default function App() {
                     <Activity className="w-3.5 h-3.5 text-blue-400" /> Latência RTVI
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    {voiceSessionActive ? 'WebRTC ativo' : 'WebRTC inativo'}
+                    {voiceSessionActive
+                      ? latencyUpdatedAt
+                        ? `Atualizado ${new Date(latencyUpdatedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                        : 'Aguardando métricas'
+                      : 'WebRTC inativo'}
                   </span>
                 </div>
                 <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -663,7 +671,7 @@ export default function App() {
                   className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white transition"
                   aria-label="Enviar mensagem"
                 >
-                  <Send className="w-4 h-4" />
+                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 </button>
               </form>
 
@@ -704,10 +712,11 @@ export default function App() {
                 />
                 <button
                   type="submit"
+                  disabled={loading}
                   className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
                   aria-label="Buscar"
                 >
-                  <Search className="w-4 h-4" />
+                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                 </button>
               </form>
 
@@ -760,7 +769,7 @@ export default function App() {
                     disabled={loading}
                     className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white"
                   >
-                    Salvar
+                    {loading ? 'Salvando…' : 'Salvar'}
                   </button>
                 </div>
               </form>

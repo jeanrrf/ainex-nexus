@@ -49,6 +49,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIObserver, RTVIProcessor
+from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.runner.run import main
 from pipecat.runner.utils import create_transport
@@ -238,7 +239,9 @@ class _LatencyState:
         self.first_audio_time = None
 
     def start_turn(self, transcription_time: float):
+        audio_input_time = self.audio_input_time
         self.reset()
+        self.audio_input_time = audio_input_time
         self.transcription_time = transcription_time
 
 
@@ -270,6 +273,11 @@ class LatencyProcessor(FrameProcessor):
 
         elif self._stage == "stt":
             if isinstance(frame, TranscriptionFrame) and frame.finalized:
+                if self._state.audio_input_time is not None:
+                    await self._send(
+                        "asr-latency-ms",
+                        (now - self._state.audio_input_time) * 1000,
+                    )
                 self._state.start_turn(now)
 
         elif self._stage == "llm":
@@ -466,6 +474,19 @@ _webrtc_connections: dict[str, SmallWebRTCConnection] = {}
 _webrtc_tasks: set[asyncio.Task[None]] = set()
 
 
+def _voice_task_done(task: asyncio.Task[None]) -> None:
+    """Keep pipeline failures observable instead of silently losing the voice turn."""
+    _webrtc_tasks.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        logger.error(
+            "Voice pipeline stopped unexpectedly",
+            exc_info=(type(error), error, error.__traceback__),
+        )
+
+
 class SignalRequest(BaseModel):
     sdp: str
     type: str  # "offer" | "answer"
@@ -522,7 +543,7 @@ async def rtv_signal(payload: SignalRequest):
 
     task = asyncio.create_task(_run_voice_pipeline(transport, api_key))
     _webrtc_tasks.add(task)
-    task.add_done_callback(_webrtc_tasks.discard)
+    task.add_done_callback(_voice_task_done)
 
     return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=pc_id)
 
@@ -594,13 +615,15 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
         user_params=LLMUserAggregatorParams(
             vad_analyzer=SileroVADAnalyzer(
                 sample_rate=16000,
-                params=VADParams(start_secs=0.16, stop_secs=0.2),
+                params=VADParams(start_secs=0.24, stop_secs=0.18),
             ),
             user_turn_strategies=UserTurnStrategies(
                 start=[VADUserTurnStartStrategy(enable_interruptions=True)],
                 stop=[
                     TurnAnalyzerUserTurnStopStrategy(
-                        turn_analyzer=LocalSmartTurnAnalyzerV3(),
+                        turn_analyzer=LocalSmartTurnAnalyzerV3(
+                            params=SmartTurnParams(stop_secs=0.55, pre_speech_ms=350)
+                        ),
                         wait_for_transcript=True,
                     )
                 ],

@@ -225,6 +225,7 @@ export class AinexWebRTC {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
+        channelCount: 1,
         sampleRate: 16000,
       };
       if (options?.inputDeviceId) {
@@ -292,6 +293,9 @@ export class AinexWebRTC {
           this.connected = false;
           this.setState('idle');
           this.events.onEvent?.(`webrtc-${st}`);
+          if (st === 'failed') {
+            this.events.onError?.('A sessão de voz foi interrompida antes da resposta em áudio.');
+          }
           this.events.onDisconnected?.();
         }
       };

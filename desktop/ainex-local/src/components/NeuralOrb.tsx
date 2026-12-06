@@ -95,7 +95,9 @@ const fragmentShader = `
     imageUv += direction * motion * mask * vec2(1.0 / uTextureAspect, 1.0);
 
     vec4 color = texture2D(uMap, clamp(imageUv, 0.001, 0.999));
-    float pulse = 1.0 + activity * 0.05 + audioMotion * 0.035;
+    // Keep audio response local to the orb/ring; never flash the full viewport.
+    float visualMask = uMode > 2.5 ? ringMask : orbMask;
+    float pulse = 1.0 + (activity * 0.03 + audioMotion * 0.02) * visualMask;
     color.rgb *= pulse;
 
     if (uMode > 2.5) {
