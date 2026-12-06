@@ -21,6 +21,9 @@ node_modules/
 Thumbs.db
 Desktop.ini
 
+# VS Code local settings (user-specific)
+.vscode/
+
 # Installers grandes (não versionar executáveis)
 infrastructure/installers/
 *.exe
