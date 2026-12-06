@@ -25,7 +25,7 @@ import {
   type MemoryStats,
   type HealthStatus,
 } from './lib/api';
-import { AinexWebRTC, type LatencyMetrics, type OrbState } from './lib/webrtc';
+import { AinexWebRTC, type AudioLevels, type LatencyMetrics, type OrbState } from './lib/webrtc';
 
 type ChatMessage = {
   id: string;
@@ -73,7 +73,7 @@ export default function App() {
     const saved = localStorage.getItem(STORAGE_ORB_VISUAL_KEY);
     return ORB_VISUALS.some((item) => item.id === saved) ? (saved as OrbVisual) : 'flow';
   });
-  const [audioLevel, setAudioLevel] = useState(0);
+  const [audioLevels, setAudioLevels] = useState<AudioLevels>({ input: 0, output: 0 });
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -230,7 +230,7 @@ export default function App() {
       webrtcRef.current = client;
 
       client.onStateChange((state) => setOrbState(state));
-      client.onAudioLevel((level) => setAudioLevel(level));
+      client.onAudioLevel(setAudioLevels);
       client.onTranscript((text, final, role) => {
         if (final && text.trim()) pushMessage(role, text.trim());
       });
@@ -244,6 +244,7 @@ export default function App() {
       client.onDisconnected(() => {
         setVoiceSessionActive(false);
         setOrbState('idle');
+        setAudioLevels({ input: 0, output: 0 });
       });
 
       await client.connect({
@@ -266,7 +267,7 @@ export default function App() {
     }
     setOrbState('idle');
     setVoiceSessionActive(false);
-    setAudioLevel(0);
+    setAudioLevels({ input: 0, output: 0 });
   };
 
   const playBase64Audio = (b64: string) => {
@@ -299,7 +300,10 @@ export default function App() {
         }
         const rms = Math.sqrt(energy / samples.length);
         const level = Math.min(Math.max((rms - 0.008) * 8, 0), 1);
-        setAudioLevel((current) => current + (level - current) * (level > current ? 0.48 : 0.2));
+        setAudioLevels((current) => ({
+          ...current,
+          output: current.output + (level - current.output) * (level > current.output ? 0.35 : 0.14),
+        }));
         monitor.frame = requestAnimationFrame(sampleLevel);
       };
 
@@ -307,13 +311,13 @@ export default function App() {
         stopTtsAudioMonitor(ttsAudioMonitorRef.current);
         ttsAudioMonitorRef.current = null;
         setOrbState('idle');
-        setAudioLevel(0);
+        setAudioLevels((current) => ({ ...current, output: 0 }));
       };
       audio.onerror = () => {
         stopTtsAudioMonitor(ttsAudioMonitorRef.current);
         ttsAudioMonitorRef.current = null;
         setOrbState('idle');
-        setAudioLevel(0);
+        setAudioLevels((current) => ({ ...current, output: 0 }));
       };
       void context.resume().catch(() => {});
       sampleLevel();
@@ -321,13 +325,13 @@ export default function App() {
         stopTtsAudioMonitor(ttsAudioMonitorRef.current);
         ttsAudioMonitorRef.current = null;
         setOrbState('idle');
-        setAudioLevel(0);
+        setAudioLevels((current) => ({ ...current, output: 0 }));
       });
     } catch {
       stopTtsAudioMonitor(ttsAudioMonitorRef.current);
       ttsAudioMonitorRef.current = null;
       setOrbState('idle');
-      setAudioLevel(0);
+      setAudioLevels({ input: 0, output: 0 });
     }
   };
 
@@ -448,7 +452,11 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0a0a0a] text-slate-100 select-none">
-      <NeuralOrb state={orbState} audioLevel={audioLevel} visual={orbVisual} />
+      <NeuralOrb
+        state={orbState}
+        audioLevel={Math.max(audioLevels.input, audioLevels.output)}
+        visual={orbVisual}
+      />
 
       <DrawerMenu
         open={drawerOpen}
@@ -485,18 +493,21 @@ export default function App() {
       </div>
 
       {/* Bottom microphone & waveform bar */}
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-0.5 h-6">
+      <div className="fixed inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 border-t border-white/10 bg-slate-950/80 px-4 pt-3 pb-4 shadow-[0_-18px_50px_rgba(2,6,23,0.5)] backdrop-blur-xl">
+          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-1.5" aria-label="Áudio de entrada">
+            <Mic className="w-3 h-3 text-cyan-300/80" />
+            <div className="flex items-center gap-0.5 h-6">
             {[0.3, 0.6, 0.9, 0.5, 0.8, 0.4].map((w, i) => (
               <span
                 key={`l-${i}`}
                 className="w-0.5 rounded-full bg-cyan-400/70 transition-all duration-100"
                 style={{
-                  height: `${Math.max(4, (voiceSessionActive ? 6 + audioLevel * 18 : 4) * w)}px`,
+                  height: `${Math.max(3, (voiceSessionActive ? 4 + audioLevels.input * 20 : 3) * w)}px`,
                 }}
               />
             ))}
+            </div>
           </div>
 
           <button
@@ -512,16 +523,19 @@ export default function App() {
             {voiceSessionActive ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
 
-          <div className="flex items-center gap-0.5 h-6">
+          <div className="flex items-center gap-1.5" aria-label="Áudio de saída">
+            <div className="flex items-center gap-0.5 h-6">
             {[0.4, 0.8, 0.5, 0.9, 0.6, 0.3].map((w, i) => (
               <span
                 key={`r-${i}`}
                 className="w-0.5 rounded-full bg-cyan-400/70 transition-all duration-100"
                 style={{
-                  height: `${Math.max(4, (voiceSessionActive ? 6 + audioLevel * 18 : 4) * w)}px`,
+                  height: `${Math.max(3, (4 + audioLevels.output * 20) * w)}px`,
                 }}
               />
             ))}
+            </div>
+            <Volume2 className="w-3 h-3 text-cyan-300/80" />
           </div>
         </div>
 
