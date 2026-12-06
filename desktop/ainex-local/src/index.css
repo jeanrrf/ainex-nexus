@@ -19,11 +19,17 @@ button {
 }
 
 button:not(:disabled):hover {
-  filter: brightness(1.12);
+  filter: brightness(1.2);
+  cursor: pointer;
 }
 
 button:not(:disabled):active {
-  transform: scale(0.97);
+  transform: scale(0.94);
+  filter: brightness(0.92);
+}
+
+button:disabled {
+  cursor: not-allowed;
 }
 
 button:focus-visible,
@@ -33,7 +39,4 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-button:disabled {
-  cursor: wait;
-}
 

@@ -189,6 +189,17 @@ export default function App() {
   }, [checkHealth]);
 
   useEffect(() => {
+    if (orbState !== 'processing' || !voiceSessionActive) return;
+    const timeout = window.setTimeout(() => {
+      if (webrtcRef.current?.isConnected() && webrtcRef.current.getState() === 'processing') {
+        setError('A resposta de voz demorou além do esperado. A sessão continua ativa; tente falar novamente ou encerre e reconecte.');
+        setOrbState('listening');
+      }
+    }, 20000);
+    return () => window.clearTimeout(timeout);
+  }, [orbState, voiceSessionActive]);
+
+  useEffect(() => {
     if (health?.status === 'ok') {
       loadMemories();
     }
@@ -542,7 +553,7 @@ export default function App() {
           aria-label={microphoneMuted ? 'Ativar microfone' : voiceSessionActive ? 'Silenciar microfone' : 'Iniciar conversa por voz'}
           aria-pressed={microphoneMuted}
           title={microphoneMuted ? 'Ativar microfone' : voiceSessionActive ? 'Silenciar microfone' : 'Iniciar conversa por voz'}
-          className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium transition ${microphoneMuted ? 'border-amber-400/50 bg-amber-400/10 text-amber-200' : 'border-cyan-400/40 bg-cyan-400/10 text-cyan-100 hover:bg-cyan-400/20'} disabled:opacity-40`}
+          className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium shadow-md transition duration-150 hover:-translate-y-0.5 hover:scale-105 hover:shadow-lg active:translate-y-0 active:scale-95 ${microphoneMuted ? 'border-amber-300 bg-amber-400/20 text-amber-100 shadow-amber-400/20 hover:bg-amber-300/30 hover:shadow-amber-300/40' : 'border-cyan-300/80 bg-cyan-400/20 text-cyan-50 shadow-cyan-400/20 hover:border-cyan-200 hover:bg-cyan-300/35 hover:shadow-cyan-300/50'} disabled:opacity-40`}
         >
           {microphoneMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
           <span className="hidden sm:inline">{microphoneMuted ? 'Ativar mic' : voiceSessionActive ? 'Silenciar' : 'Conversar'}</span>
@@ -560,18 +571,18 @@ export default function App() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => handleSelectTab(panelOpen && activeTab === 'chat' ? 'home' : 'chat')}
-            className="rounded-full border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300 transition hover:bg-slate-800"
+            className="rounded-full border border-white/20 bg-slate-900/80 px-3 py-2 text-[11px] text-slate-200 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-cyan-300/70 hover:bg-slate-800 hover:text-white hover:shadow-[0_4px_18px_rgba(34,211,238,0.2)] active:scale-95"
           >
             Conversa
           </button>
           <button
             onClick={() => handleSelectTab(panelOpen && activeTab === 'memory' ? 'home' : 'memory')}
-            className="hidden rounded-full border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300 transition hover:bg-slate-800 md:inline-flex"
+            className="hidden rounded-full border border-white/20 bg-slate-900/80 px-3 py-2 text-[11px] text-slate-200 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-cyan-300/70 hover:bg-slate-800 hover:text-white hover:shadow-[0_4px_18px_rgba(34,211,238,0.2)] active:scale-95 md:inline-flex"
           >
             Memória ({memStats?.total ?? memories.length})
           </button>
           {voiceSessionActive && (
-            <button onClick={handleStopVoice} aria-label="Encerrar conversa" title="Encerrar conversa" className="flex items-center gap-2 rounded-full border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs text-red-200 transition hover:bg-red-500/20">
+            <button onClick={handleStopVoice} aria-label="Encerrar conversa" title="Encerrar conversa" className="flex items-center gap-2 rounded-full border border-red-300/70 bg-red-500/20 px-3 py-2 text-xs text-red-100 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-red-200 hover:bg-red-500/40 hover:shadow-[0_4px_18px_rgba(248,113,113,0.3)] active:scale-95">
               <PhoneOff className="h-4 w-4" /><span className="hidden sm:inline">Encerrar</span>
             </button>
           )}
