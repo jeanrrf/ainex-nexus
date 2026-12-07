@@ -9,13 +9,9 @@ cd desktop/ainex-local
 npm run tauri dev
 ```
 
-Para iniciar o backend sem a interface, na raiz do projeto:
+`start_backend.py` só deve ser usado para depuração isolada com `AINEX_SESSION_TOKEN` definido; essa sessão não se conecta ao Tauri. O fluxo operacional integrado é iniciado pela interface desktop.
 
-```powershell
-.venv\Scripts\python.exe start_backend.py
-```
-
-O serviço escuta apenas em `127.0.0.1:7860`. Health check: `http://127.0.0.1:7860/health`.
+O serviço gerenciado pelo Tauri escuta em `127.0.0.1:7860`. Health check autenticado: comando `health_check` da interface.
 
 ## Encerrar
 
@@ -29,8 +25,10 @@ O SQLite local fica em `core/ainex-core/data/`; o caminho pode ser definido pela
 
 | Sintoma | Verificação |
 |---|---|
-| Backend offline | Confira `/health`, a porta 7860 e a saída do processo que iniciou o backend. |
-| NVIDIA indisponível | Confirme que `NVIDIA_API_KEY` está definida no processo backend. Não cole a chave em logs ou no frontend. |
+| Backend offline | Leia o detalhe em Configurações. O Tauri valida o interpretador Python, aguarda o `/health` por até 20 segundos e informa o caminho de `backend.log` se o processo encerrar ou exceder o tempo. |
+| “Sem sessão” / porta 7860 ocupada | Outra instância respondeu, mas não aceita o token desta janela. Feche a instância AINEX anterior antes de tentar novamente; não encerre processos desconhecidos. |
+| NVIDIA não verificada | O estado da chave só é conhecido após um health check autenticado. `Ausente` significa que o backend atual respondeu e confirmou que não recebeu `NVIDIA_API_KEY`; em estado offline/sem sessão, a chave é “Não verificada”. |
+| NVIDIA indisponível | Confirme que `NVIDIA_API_KEY` está definida no ambiente que inicia o Tauri. A chave é herdada pelo backend e nunca deve ser colada em logs, terminal compartilhado ou frontend. |
 | Microfone/voz indisponível | Revise a permissão de microfone do Windows e do desktop; confira a negociação WebRTC e a conexão de rede com NVIDIA. |
 | Interface não atualizada | Execute `npm install` e `npm run build` em `desktop/ainex-local`. |
 | Testes ou lint falham | Execute `node scripts/quality.mjs` na raiz. |

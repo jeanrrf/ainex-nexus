@@ -11,6 +11,7 @@ Assistente pessoal para Windows com interface desktop Tauri/React, conversa por 
 - **Governança:** permissões, aprovações de uso único, auditoria e registry allow-listed. O runtime ainda não é invocado pela conversa do modelo.
 
 Veja [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) para os fluxos e limites atuais.
+O mapa completo do workspace e a auditoria da integração Tauri↔Python estão em [docs/AUDITORIA-WORKSPACE-2026-12-06.md](docs/AUDITORIA-WORKSPACE-2026-12-06.md).
 
 ## Requisitos
 
@@ -36,11 +37,7 @@ cd desktop/ainex-local
 npm run tauri dev
 ```
 
-Para depurar apenas o backend, em outro terminal na raiz:
-
-```powershell
-.venv\Scripts\python.exe start_backend.py
-```
+Para depuração isolada, `start_backend.py` exige um `AINEX_SESSION_TOKEN` definido no processo e não compartilha a sessão criada pelo desktop; para uso integrado, mantenha o backend sob o ciclo de vida do Tauri.
 
 ## Qualidade
 

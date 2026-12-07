@@ -89,7 +89,7 @@ cd core/ainex-core
 - `TrustedHostMiddleware` allows only loopback hosts
 - Session token (`AINEX_SESSION_TOKEN`) required on all requests (provisioned by Tauri)
 - Mutations from external origins rejected
-- **Known gap**: No inter-process authentication (see `TECHNICAL_DEBT.md` P2)
+- **Residual risk**: Session token is not a strong boundary against a compromised process running as the same Windows user (see `TECHNICAL_DEBT.md` P2)
 
 ## Key Conventions
 
@@ -169,7 +169,7 @@ cd core/ainex-core
 ## Known Limitations (from TECHNICAL_DEBT.md)
 
 - **P1**: Handler cancellation is cooperative only; no forced thread termination
-- **P2**: No inter-process authentication on local API
+- **P2**: Session-token isolation is not a strong boundary against a compromised same-user local process
 - **P3**: Governance runtime not connected to conversation planner
 - **P4**: Frontend JS bundle >500kB (Three.js)
 - **P5**: Tauri native build requires Rust toolchain validation

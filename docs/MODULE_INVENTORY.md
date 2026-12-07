@@ -6,7 +6,7 @@ Inventário baseado nos arquivos versionados da branch. Pastas ignoradas (`.venv
 
 | Caminho | Responsabilidade | Ativo |
 |---|---|---|
-| `desktop/ainex-local/src-tauri/src/main.rs`, `src/lib.rs` | Aplicação Tauri, ciclo de vida do backend e comandos `start_backend`, `stop_backend`, `health_check`. | Sim |
+| `desktop/ainex-local/src-tauri/src/main.rs`, `src/lib.rs` | Aplicação Tauri, resolução/validação do Python, inicialização confirmada por health, diagnóstico de sessão/porta e comandos `start_backend`, `stop_backend`, `health_check`, `backend_request`. | Sim |
 | `src-tauri/tauri.conf.json`, `capabilities/default.json` | Janela, CSP, bundle e permissões Tauri necessárias. | Sim |
 | `src-tauri/Cargo.toml`, `Cargo.lock`, `build.rs` | Dependências Rust e compilação do desktop. | Sim |
 | `src-tauri/icons/` | Ícones incluídos nos pacotes desktop. | Sim |
@@ -36,7 +36,7 @@ Inventário baseado nos arquivos versionados da branch. Pastas ignoradas (`.venv
 | `core/ainex-core/pyproject.toml` | Dependências base e extras `voice`/`dev`, metadados e build Python. | Sim |
 | `core/ainex-core/main.py` | Aplicação de memória isolada, duplicava um backend que já não é ponto de entrada do desktop. | Removido |
 | `core/ainex-core/requirements*.txt` | Listas duplicadas de dependências; consolidadas no `pyproject.toml`. | Removido |
-| `start_backend.py` | Inicialização auxiliar do backend para desenvolvimento local. | Sim |
+| `start_backend.py` | Inicializador auxiliar histórico; não administra o token mantido pela sessão Tauri e não substitui a inicialização integrada do desktop. | Uso isolado |
 
 ## Testes e ferramentas
 

@@ -80,6 +80,7 @@ export default function App() {
 
   const [health, setHealth] = useState<Partial<HealthStatus> | null>(null);
   const [backendStarted, setBackendStarted] = useState(false);
+  const [backendStarting, setBackendStarting] = useState(false);
   const [orbState, setOrbState] = useState<OrbState>('idle');
   const [orbVisual, setOrbVisual] = useState<OrbVisual>(() => {
     const saved = localStorage.getItem(STORAGE_ORB_VISUAL_KEY);
@@ -120,14 +121,22 @@ export default function App() {
   const webrtcRef = useRef<AinexWebRTC | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAudioMonitorRef = useRef<TtsAudioMonitor | null>(null);
+  const backendStartingRef = useRef(false);
 
-  const checkHealth = useCallback(async () => {
+  const checkHealth = useCallback(async (): Promise<Partial<HealthStatus>> => {
     try {
       const h = await healthApi.check();
       setHealth(h);
-      if (h.status === 'ok') setBackendStarted(true);
+      setBackendStarted(h.status === 'ok');
+      return h;
     } catch {
-      setHealth({ status: 'offline', provider_configured: false });
+      const unavailable = {
+        status: 'offline',
+        detail: 'Não foi possível consultar o estado do backend pelo Tauri.',
+      };
+      setHealth(unavailable);
+      setBackendStarted(false);
+      return unavailable;
     }
   }, []);
 
@@ -149,20 +158,25 @@ export default function App() {
   }, [filterCategory, filterState]);
 
   const startBackend = useCallback(async () => {
+    if (backendStartingRef.current) return;
+    backendStartingRef.current = true;
+    setBackendStarting(true);
     try {
       setError(null);
-      try {
-        await invoke('start_backend');
-      } catch {
-        // No modo web, o backend é iniciado pelo comando de desenvolvimento.
+      await invoke('start_backend');
+      const result = await checkHealth();
+      if (result.status !== 'ok') {
+        throw new Error(result.detail ?? 'O backend não confirmou inicialização.');
       }
-      await checkHealth();
-      setTimeout(() => {
-        checkHealth();
-        loadMemories();
-      }, 1200);
+      await loadMemories();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao iniciar backend');
+      const message = err instanceof Error ? err.message : 'Erro ao iniciar backend';
+      setError(message);
+      setHealth({ status: 'error', detail: message });
+      setBackendStarted(false);
+    } finally {
+      backendStartingRef.current = false;
+      setBackendStarting(false);
     }
   }, [checkHealth, loadMemories]);
 
@@ -931,19 +945,28 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-slate-200">Backend Python</span>
                   <span className={`text-xs ${isOnline ? 'text-emerald-400' : 'text-red-400'}`}>
-                    {health?.status ?? 'offline'}
+                    {health?.status === 'unauthorized' ? 'sem sessão' : health?.status ?? 'offline'}
                   </span>
                 </div>
                 <div className="text-xs text-slate-400">
-                  NVIDIA_API_KEY: {health?.provider_configured ? 'Configurada' : 'Ausente'}
+                  NVIDIA_API_KEY:{' '}
+                  {health?.provider_configured === undefined
+                    ? 'Não verificada'
+                    : health.provider_configured
+                      ? 'Configurada'
+                      : 'Ausente'}
                 </div>
+                {health?.detail && (
+                  <p className="text-xs leading-relaxed text-amber-300/90">{health.detail}</p>
+                )}
                 <div className="flex gap-2">
                   {!isOnline ? (
                     <button
                       onClick={startBackend}
-                      className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white"
+                      disabled={backendStarting}
+                      className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white"
                     >
-                      Iniciar Backend
+                      {backendStarting ? 'Iniciando…' : 'Iniciar Backend'}
                     </button>
                   ) : (
                     <button

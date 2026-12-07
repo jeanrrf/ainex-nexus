@@ -37,11 +37,7 @@ cd desktop/ainex-local
 npm run tauri dev
 ```
 
-O host Tauri inicia e encerra o backend Python. Para desenvolver somente o backend, a partir da raiz:
-
-```powershell
-.venv\Scripts\python.exe start_backend.py
-```
+O host Tauri inicia e encerra o backend Python. `start_backend.py` é apenas para depuração isolada e exige `AINEX_SESSION_TOKEN`; a sessão standalone não é compartilhada com o desktop. Para validar o backend, prefira os testes em `core/ainex-core/tests/`.
 
 ## Verificações
 

@@ -123,11 +123,12 @@ export type MemoryStats = {
 
 export type HealthStatus = {
   status: string;
-  language: string;
-  asr: string;
-  llm: string;
-  tts: string;
-  voice: string;
-  transport: string;
-  provider_configured: boolean;
+  language?: string;
+  asr?: string;
+  llm?: string;
+  tts?: string;
+  voice?: string;
+  transport?: string;
+  provider_configured?: boolean;
+  detail?: string;
 };

@@ -8,11 +8,13 @@
 
 **Próximo passo:** antes de registrar capacidades sensíveis ou destrutivas, executar handlers em subprocesso isolado com protocolo de cancelamento/encerramento e limites de recursos.
 
-## P2 — API local sem autenticação entre processos
+## P2 — Isolamento limitado contra processos locais do mesmo usuário
 
-**Estado:** risco remanescente.
+**Estado:** token de sessão implementado; isolamento forte ainda não demonstrado.
 
-O backend escuta apenas em loopback, valida hosts locais e restringe CORS/origens de mutações. Isso reduz acesso remoto e de páginas externas, mas processos locais podem chamar as rotas sem um token de sessão. Não usar a API para dados/ações sensíveis até estabelecer autenticação vinculada ao ciclo de vida do desktop.
+O Tauri gera um token aleatório por sessão, passa-o ao processo backend, mantém sua cópia no estado nativo e envia o cabeçalho nas requisições proxied. O backend exige o token em todas as rotas, além das verificações de host/origem; portanto, chamadas locais sem token são rejeitadas. Isso não deve ser tratado como uma fronteira forte contra um processo local comprometido sob a mesma conta Windows, nem como substituto para uma análise de armazenamento, observabilidade e ciclo de vida do token.
+
+**Próximo passo:** documentar o modelo de ameaça local e verificar os canais de exposição do token no Windows antes de registrar capacidades sensíveis ou expor novas rotas.
 
 ## P3 — Runtime de capacidades ainda não conectado ao planejador de conversa
 

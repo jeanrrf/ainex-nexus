@@ -42,7 +42,7 @@ O bloco Governance Core é uma fundação de execução autorizada. A conversa P
 | Memória | `memory_api.py`, `memory_store.py`, `memory_adapter.py` | API de memória, contrato de armazenamento e SQLite/FTS5. |
 | Governança | `governance/`, `capabilities/`, `permissions/`, `approvals/`, `audit/`, `agent_runtime/` | Catálogo permitido, validação, autorização, aprovação de uso único, auditoria e despacho. |
 
-No desktop, `start_backend` procura a raiz do projeto e inicia `python -m ainex_core.bot --server` com o pacote `src` no `PYTHONPATH`. `start_backend.py` é o ponto de entrada auxiliar para desenvolvimento do backend; não inicia uma segunda aplicação. A antiga aplicação `ainex_core.main` de memória isolada foi removida.
+No desktop, `start_backend` procura a raiz do projeto, valida o Python antes de escolhê-lo (priorizando o `.venv` documentado na raiz) e inicia `python -m ainex_core.bot --server` com o pacote `src` no `PYTHONPATH`. O comando só confirma sucesso depois de obter um `/health` autenticado; falha de inicialização e conflito de porta são devolvidos à interface com diagnóstico. `health_check` diferencia backend offline de uma instância com token incompatível; nesses casos, o estado da chave NVIDIA é desconhecido, não “ausente”. `start_backend.py` é um ponto de entrada auxiliar de desenvolvimento, não gerencia a sessão Tauri. A antiga aplicação `ainex_core.main` de memória isolada foi removida.
 
 ## Fluxos
 
@@ -73,7 +73,7 @@ Handlers rodam em um pool limitado de quatro workers. Timeout solicita cancelame
 | `/rtvi/signal` | Oferta/renegociação de sessão SmallWebRTC. |
 | `/memories` | CRUD, pesquisa, estatísticas e operações de backup/restauração do Memory Core. |
 
-O backend vincula-se a `127.0.0.1:7860`, aceita hosts locais conhecidos, restringe origens CORS e rejeita mutações de origem externa. A API não exige atualmente um token de autenticação entre processos locais; esse limite está registrado em `TECHNICAL_DEBT.md`.
+O backend vincula-se a `127.0.0.1:7860`, aceita hosts locais conhecidos, restringe origens CORS e rejeita mutações de origem externa. Todas as rotas também exigem o token aleatório da sessão Tauri, que o host envia no proxy HTTP. Esse bearer token impede chamadas locais sem credencial, mas não é uma fronteira forte contra processo comprometido sob a mesma conta Windows; o risco residual está registrado em `TECHNICAL_DEBT.md` P2.
 
 ## Dependências de execução
 
