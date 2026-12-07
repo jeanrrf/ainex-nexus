@@ -110,6 +110,14 @@ LOCAL_ALLOWED_ORIGINS = (
 _challenge_nonces: dict[str, float] = {}
 _CHALLENGE_TTL_SEC = 300  # 5 minutos
 
+# Rotas que usam proxy do Tauri com token de sessão — isentas de challenge-response
+_AUTH_CHALLENGE_EXEMPT_PATHS = (
+    "/memories",
+    "/chat/text",
+    "/rtvi/signal",
+    "/auth/challenge",
+)
+
 
 @app.get("/auth/challenge")
 async def auth_challenge():
@@ -122,6 +130,10 @@ async def auth_challenge():
     for k in expired:
         del _challenge_nonces[k]
     return {"nonce": nonce, "ttl_sec": _CHALLENGE_TTL_SEC}
+
+
+def _is_exempt_path(path: str) -> bool:
+    return any(path.startswith(p) for p in _AUTH_CHALLENGE_EXEMPT_PATHS)
 
 
 def _verify_challenge_response(nonce: str, response: str, session_token: str) -> bool:
@@ -138,8 +150,8 @@ def _verify_challenge_response(nonce: str, response: str, session_token: str) ->
 
 @app.middleware("http")
 async def mutual_auth_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-    """Exige challenge-response para mutações (POST/PUT/PATCH/DELETE)."""
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    """Exige challenge-response para mutações em rotas não-proxied."""
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not _is_exempt_path(request.url.path):
         nonce = request.headers.get("X-Ainex-Challenge-Nonce", "")
         response = request.headers.get("X-Ainex-Challenge-Response", "")
         session_token = request.headers.get("X-Ainex-Session", "")
@@ -251,6 +263,43 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+# ── Rate limiting adaptativo por sessão/IP ──────────────────────────────
+
+_RATE_LIMIT_WINDOW_SEC = 60
+_RATE_LIMIT_MAX_REQUESTS = 60  # requests por janela de 60s por session token
+
+_rate_limit_state: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_rate_limit(identifier: str) -> bool:
+    """Retorna True se a requisição deve ser permitida."""
+    now = time.monotonic()
+    window = _rate_limit_state[identifier]
+    # Remover timestamps fora da janela
+    while window and window[0] < now - _RATE_LIMIT_WINDOW_SEC:
+        window.popleft()
+    if len(window) >= _RATE_LIMIT_MAX_REQUESTS:
+        return False
+    window.append(now)
+    return True
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Rate limiting adaptativo baseado no token de sessão ou IP do cliente."""
+    client_host = request.client.host if request.client else "unknown"
+    session_token = request.headers.get("x-ainex-session", client_host)
+    identifier = session_token if session_token else client_host
+
+    if not _check_rate_limit(identifier):
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Muitas requisições. Tente novamente mais tarde."},
+            headers={"Retry-After": str(_RATE_LIMIT_WINDOW_SEC)},
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -389,7 +438,7 @@ class MemoryContextProcessor(FrameProcessor):
                 user_message=user_text,
                 limit=self._limit,
             )
-messages = [
+            messages = [
                 message
                 for message in frame.context.get_messages()
                 if message.get("role") != "system"
