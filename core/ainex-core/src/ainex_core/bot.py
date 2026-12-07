@@ -305,6 +305,10 @@ async def rate_limit_middleware(request: Request, call_next: Callable[[Request],
 @app.middleware("http")
 async def require_session_token(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """Require the launch-scoped token provisioned by the Tauri host."""
+    # Modo desenvolvimento: AINEX_DEV=1 desabilita validação de token
+    if os.getenv("AINEX_DEV") == "1":
+        return await call_next(request)
+
     expected = os.getenv("AINEX_SESSION_TOKEN")
     if not expected:
         return JSONResponse(

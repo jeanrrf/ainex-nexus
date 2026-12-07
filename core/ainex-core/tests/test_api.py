@@ -20,7 +20,6 @@ def client(monkeypatch: pytest.MonkeyPatch):
         headers={"X-Ainex-Session": "test-session-token"},
     ) as c:
         yield c
-    store.close()
 
 
 def test_health(client: TestClient):

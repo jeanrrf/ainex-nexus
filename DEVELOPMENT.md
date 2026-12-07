@@ -30,14 +30,42 @@ npm install
 
 Defina `NVIDIA_API_KEY` no ambiente de execução para chamadas do provedor. A chave não deve ser gravada em arquivo versionado.
 
-## Inicializar (Desenvolvimento integrado)
+## Executar — Terminal Integrado do VS Code (OBRIGATÓRIO)
+
+**Regra:** Todo comando de execução do backend, frontend e Tauri deve rodar no **terminal integrado do VS Code** (`Terminal > Novo Terminal` ou `Ctrl + `` `). Nunca usar sandbox.
+
+O passo a passo detalhado está em `RUNBOOK_EXECUCAO.md`. Resumo:
+
+### Backend (FastAPI + Pipecat, porta 7860)
 
 ```powershell
-cd desktop/ainex-local
-npm run tauri dev
+cd E:\ainex-nexus\core\ainex-core
+$env:AINEX_DEV = "1"
+$env:PYTHONPATH = "src"
+.venv\Scripts\python.exe -m uvicorn ainex_core.bot:app --host 127.0.0.1 --port 7860
 ```
 
-O host Tauri inicia e encerra o backend Python automaticamente. `start_backend.py` é apenas para depuração isolada e exige `AINEX_SESSION_TOKEN`; a sessão standalone não é compartilhada com o desktop. Para validar o backend, prefira os testes em `core/ainex-core/tests/`.
+Verifique: `curl -s http://127.0.0.1:7860/health` → deve retornar `"status":"ok"`.
+
+### Frontend Vite (React, porta 5173)
+
+```powershell
+cd E:\ainex-nexus\desktop\ainex-local
+npm run dev
+```
+
+### App completo com Tauri (janela GUI + backend automático)
+
+**Terminal 1 (Vite):** `npm run dev` em `desktop/ainex-local`
+
+**Terminal 2 (Tauri):**
+
+```powershell
+$env:PATH = "C:\Users\Jean\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin;" + $env:PATH
+cargo run --locked --manifest-path "E:\ainex-nexus\desktop\ainex-local\src-tauri\Cargo.toml"
+```
+
+O Tauri inicia o backend Python automaticamente, faz health check e abre a janela GUI.
 
 ## Verificações de qualidade
 

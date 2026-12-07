@@ -235,7 +235,7 @@ class AgentRuntime:
         except (ExecutionBlockedError, ExecutionTimeoutError):
             raise
         except (PermissionDeniedError, ApprovalError, ValueError, LookupError) as exc:
-if handler_started:
+            if handler_started:
                 self.audit.record(execution_id=attempt_id, capability_id=capability_id, requester=context.requester, resource=resource, operation=operation, policy_decision="allowed", approval_id=approval_id, result="error", error=type(exc).__name__)
                 raise
             self.audit.record(execution_id=attempt_id, capability_id=capability_id, requester=context.requester, resource=resource, operation=operation, policy_decision="denied", approval_id=approval_id, result="blocked", error=type(exc).__name__)
