@@ -129,8 +129,7 @@ cd core/ainex-core
 |------|---------|
 | `docs/ARCHITECTURE.md` | Current architecture with Mermaid diagram |
 | `TECHNICAL_DEBT.md` | Known limitations (P1-P5) |
-| `DEVELOPMENT.md` | Setup and development workflow |
-| `OPERATIONS.md` | Run/stop/diagnose procedures |
+| `DEVELOPMENT.md` | Setup, development workflow, and operations |
 | `core/ainex-core/pyproject.toml` | Python dependencies and config |
 | `desktop/ainex-local/package.json` | Frontend dependencies and scripts |
 | `desktop/ainex-local/src-tauri/tauri.conf.json` | Tauri config (CSP, capabilities) |
