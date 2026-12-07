@@ -26,7 +26,9 @@ import uuid
 import wave
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import riva.client
@@ -149,9 +151,13 @@ def _verify_challenge_response(nonce: str, response: str, session_token: str) ->
 
 
 @app.middleware("http")
-async def mutual_auth_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+async def mutual_auth_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     """Exige challenge-response para mutações em rotas não-proxied."""
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not _is_exempt_path(request.url.path):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not _is_exempt_path(
+        request.url.path
+    ):
         nonce = request.headers.get("X-Ainex-Challenge-Nonce", "")
         response = request.headers.get("X-Ainex-Challenge-Response", "")
         session_token = request.headers.get("X-Ainex-Session", "")
@@ -171,6 +177,7 @@ async def mutual_auth_middleware(request: Request, call_next: Callable[[Request]
 
 
 # ── Logging estruturado (JSON) + sanitização de secrets ─────────────────
+
 
 class _JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
@@ -287,7 +294,9 @@ def _check_rate_limit(identifier: str) -> bool:
 
 
 @app.middleware("http")
-async def rate_limit_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+async def rate_limit_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     """Rate limiting adaptativo baseado no token de sessão ou IP do cliente."""
     client_host = request.client.host if request.client else "unknown"
     session_token = request.headers.get("x-ainex-session", client_host)
@@ -303,7 +312,9 @@ async def rate_limit_middleware(request: Request, call_next: Callable[[Request],
 
 
 @app.middleware("http")
-async def require_session_token(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+async def require_session_token(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     """Require the launch-scoped token provisioned by the Tauri host."""
     # Modo desenvolvimento: AINEX_DEV=1 desabilita validação de token
     if os.getenv("AINEX_DEV") == "1":
@@ -319,6 +330,7 @@ async def require_session_token(request: Request, call_next: Callable[[Request],
     if not supplied or not hmac.compare_digest(supplied, expected):
         return JSONResponse(status_code=401, content={"detail": "Sessão inválida."})
     return await call_next(request)
+
 
 # The local app accepts only loopback hosts and known local/Tauri origins.
 app.add_middleware(
@@ -341,7 +353,9 @@ _CSP_POLICY = (
 
 
 @app.middleware("http")
-async def csp_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+async def csp_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     """Adiciona cabeçalhos CSP estritos a todas as respostas."""
     response = await call_next(request)
     response.headers["Content-Security-Policy"] = _CSP_POLICY
@@ -480,9 +494,157 @@ class _LatencyState:
 
     def start_turn(self, transcription_time: float):
         audio_input_time = self.audio_input_time
+        previous_turn_id = self.turn_id
         self.reset()
+        self.turn_id = (
+            previous_turn_id if previous_turn_id is not None else self.turn_id
+        )
         self.audio_input_time = audio_input_time
         self.transcription_time = transcription_time
+
+
+# ── Flight Recorder — registro circular dos últimos 10 turnos de voz ──────
+
+
+@dataclass
+class TurnRecord:
+    """Registro de um único turno de voz capturado pelo Flight Recorder."""
+
+    turn_id: str
+    started_at: float
+    audio_input_ms: float | None = None
+    asr_ms: float | None = None
+    llm_first_token_ms: float | None = None
+    tts_start_ms: float | None = None
+    first_audio_ms: float | None = None
+    llm_to_audio_ms: float | None = None
+    e2e_backend_ms: float | None = None
+    turn_total_ms: float | None = None
+    wer: float | None = None
+    mos_estimated: float | None = None
+    status: str = "in_progress"  # in_progress | completed | error | timeout
+
+
+class FlightRecorder:
+    """Registro circular dos últimos N turnos de voz com métricas de latência.
+
+    Mantém um buffer fixo (default 10) substituindo o mais antigo quando cheio.
+    Cada entrada captura métricas por estágio (ASR, LLM, TTS, E2E) e o estado
+    final do turno. Destinado a depuração, regressão de áudio e emissão de
+    evidências do Gate de Voz (E1–E4).
+    """
+
+    def __init__(self, max_turns: int = 10):
+        self.max_turns = max_turns
+        self._turns: deque[TurnRecord] = deque(maxlen=max_turns)
+        self._by_id: dict[str, TurnRecord] = {}
+
+    def start_turn(self, turn_id: str, started_at: float | None = None) -> TurnRecord:
+        record = TurnRecord(
+            turn_id=turn_id,
+            started_at=started_at if started_at is not None else time.monotonic(),
+        )
+        self._turns.append(record)
+        self._by_id[turn_id] = record
+        return record
+
+    def update(self, turn_id: str, **kwargs: Any) -> None:
+        record = self._by_id.get(turn_id)
+        if record is None:
+            return
+        for key, value in kwargs.items():
+            if hasattr(record, key):
+                object.__setattr__(record, key, value)
+
+    def finish_turn(
+        self,
+        turn_id: str,
+        *,
+        status: str = "completed",
+        e2e_backend_ms: float | None = None,
+        turn_total_ms: float | None = None,
+    ) -> None:
+        record = self._by_id.get(turn_id)
+        if record is None:
+            return
+        object.__setattr__(record, "status", status)
+        if e2e_backend_ms is not None:
+            object.__setattr__(record, "e2e_backend_ms", e2e_backend_ms)
+        if turn_total_ms is not None:
+            object.__setattr__(record, "turn_total_ms", turn_total_ms)
+
+    def get(self, turn_id: str) -> TurnRecord | None:
+        return self._by_id.get(turn_id)
+
+    def last(self, count: int | None = None) -> list[TurnRecord]:
+        items = list(self._turns)
+        if count is not None:
+            items = items[-count:]
+        return items
+
+    def summary(self) -> dict[str, Any]:
+        items = list(self._turns)
+        if not items:
+            return {"turns": 0, "records": []}
+        completed = [r for r in items if r.status == "completed"]
+        e2e_values = [
+            r.e2e_backend_ms for r in completed if r.e2e_backend_ms is not None
+        ]
+        total_values = [
+            r.turn_total_ms for r in completed if r.turn_total_ms is not None
+        ]
+
+        def pct(values: list[float], p: float) -> float:
+            if not values:
+                return 0.0
+            ordered = sorted(values)
+            k = (len(ordered) - 1) * p / 100
+            f = int(k)
+            c = min(f + 1, len(ordered) - 1)
+            if f == c:
+                return ordered[f]
+            d = k - f
+            return ordered[f] * (1 - d) + ordered[c] * d
+
+        return {
+            "turns": len(items),
+            "completed": len(completed),
+            "errors": len([r for r in items if r.status == "error"]),
+            "timeouts": len([r for r in items if r.status == "timeout"]),
+            "e2e_backend_ms": {
+                "p50": round(pct(e2e_values, 50), 1),
+                "p95": round(pct(e2e_values, 95), 1),
+                "max": round(max(e2e_values), 1) if e2e_values else 0.0,
+            }
+            if e2e_values
+            else None,
+            "turn_total_ms": {
+                "p50": round(pct(total_values, 50), 1),
+                "p95": round(pct(total_values, 95), 1),
+                "max": round(max(total_values), 1) if total_values else 0.0,
+            }
+            if total_values
+            else None,
+            "records": [
+                {
+                    "turn_id": r.turn_id,
+                    "status": r.status,
+                    "asr_ms": r.asr_ms,
+                    "llm_first_token_ms": r.llm_first_token_ms,
+                    "tts_start_ms": r.tts_start_ms,
+                    "first_audio_ms": r.first_audio_ms,
+                    "e2e_backend_ms": r.e2e_backend_ms,
+                    "turn_total_ms": r.turn_total_ms,
+                    "wer": r.wer,
+                    "mos_estimated": r.mos_estimated,
+                }
+                for r in items
+            ],
+        }
+
+
+# Instância singleton do Flight Recorder (10 turnos)
+flight_recorder = FlightRecorder(max_turns=10)
 
 
 def _estimate_mos(tts_latency_ms: float) -> float:
@@ -508,27 +670,36 @@ class LatencyProcessor(FrameProcessor):
     compartilham o mesmo _LatencyState para correlação de tempos entre estágios.
     """
 
-    def __init__(self, rtvi: RTVIProcessor, state: _LatencyState, stage: str):
+    def __init__(
+        self,
+        rtvi: RTVIProcessor,
+        state: _LatencyState,
+        stage: str,
+        recorder: FlightRecorder | None = None,
+    ):
         super().__init__()
         self._rtvi = rtvi
         self._state = state
         self._stage = stage  # "input" | "stt" | "llm" | "tts"
+        self._recorder = recorder or flight_recorder
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         now = time.monotonic()
 
         if self._stage == "input":
-            if (
-                isinstance(frame, InputAudioRawFrame)
-                and (
-                    self._state.audio_input_time is None
-                    or self._state.transcription_time is not None
-                    or self._state.first_audio_time is not None
-                )
+            if isinstance(frame, InputAudioRawFrame) and (
+                self._state.audio_input_time is None
+                or self._state.transcription_time is not None
+                or self._state.first_audio_time is not None
             ):
                 self._state.reset()
                 self._state.audio_input_time = now
+                self._recorder.start_turn(self._state.turn_id, started_at=now)
+                self._recorder.update(
+                    self._state.turn_id,
+                    audio_input_ms=0.0,
+                )
 
         elif self._stage == "stt":
             if isinstance(frame, TranscriptionFrame) and frame.finalized:
@@ -540,6 +711,7 @@ class LatencyProcessor(FrameProcessor):
                     )
                     VOICE_ASR_LATENCY_MS.observe(asr_ms)
                     VOICE_TURNS_TOTAL.inc()
+                    self._recorder.update(self._state.turn_id, asr_ms=asr_ms)
                 # WER: comparar transcrição com referência (quando disponível via RTVI)
                 if jiwer is not None and frame.text:
                     ref = getattr(frame, "_wer_reference", None)
@@ -547,6 +719,7 @@ class LatencyProcessor(FrameProcessor):
                         wer = jiwer.wer(ref, frame.text)
                         VOICE_STT_WER.set(wer)
                         await self._send("stt-wer", wer * 100)
+                        self._recorder.update(self._state.turn_id, wer=wer)
                 self._state.start_turn(now)
 
         elif self._stage == "llm":
@@ -557,10 +730,11 @@ class LatencyProcessor(FrameProcessor):
                 self._state.llm_first_token_time = now
                 if self._state.transcription_time is not None:
                     llm_ms = (now - self._state.transcription_time) * 1000
-                    await self._send(
-                        "llm-latency-ms", llm_ms
-                    )
+                    await self._send("llm-latency-ms", llm_ms)
                     VOICE_LLM_LATENCY_MS.observe(llm_ms)
+                    self._recorder.update(
+                        self._state.turn_id, llm_first_token_ms=llm_ms
+                    )
 
         elif self._stage == "tts":
             if (
@@ -568,6 +742,10 @@ class LatencyProcessor(FrameProcessor):
                 and self._state.tts_start_time is None
             ):
                 self._state.tts_start_time = now
+                self._recorder.update(
+                    self._state.turn_id,
+                    tts_start_ms=(now - self._state.audio_input_time) * 1000,
+                )
             if (
                 isinstance(frame, AudioRawFrame)
                 and not isinstance(frame, InputAudioRawFrame)
@@ -581,10 +759,18 @@ class LatencyProcessor(FrameProcessor):
                         tts_ms,
                     )
                     VOICE_TTS_LATENCY_MS.observe(tts_ms)
+                    self._recorder.update(
+                        self._state.turn_id,
+                        first_audio_ms=(now - self._state.audio_input_time) * 1000,
+                    )
                 if self._state.llm_first_token_time is not None:
+                    llm_to_audio = (now - self._state.llm_first_token_time) * 1000
                     await self._send(
                         "llm-to-audio-ms",
-                        (now - self._state.llm_first_token_time) * 1000,
+                        llm_to_audio,
+                    )
+                    self._recorder.update(
+                        self._state.turn_id, llm_to_audio_ms=llm_to_audio
                     )
                 if self._state.transcription_time is not None:
                     e2e_ms = (now - self._state.transcription_time) * 1000
@@ -593,10 +779,19 @@ class LatencyProcessor(FrameProcessor):
                         e2e_ms,
                     )
                     VOICE_E2E_LATENCY_MS.observe(e2e_ms)
+                    self._recorder.update(self._state.turn_id, e2e_backend_ms=e2e_ms)
                 # MOS estimado (heurística simplificada baseada em latência TTS)
                 mos = _estimate_mos(tts_ms)
                 VOICE_TTS_MOS.set(mos)
                 await self._send("tts-mos-estimado", mos)
+                self._recorder.update(self._state.turn_id, mos_estimated=mos)
+                turn_total_ms = (now - self._state.audio_input_time) * 1000
+                self._recorder.finish_turn(
+                    self._state.turn_id,
+                    status="completed",
+                    e2e_backend_ms=e2e_ms,
+                    turn_total_ms=turn_total_ms,
+                )
 
         await self.push_frame(frame, direction)
 
@@ -619,6 +814,37 @@ async def metrics():
         content=generate_latest().decode("utf-8"),
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
+
+
+@app.get("/flight-recorder")
+async def flight_recorder_endpoint():
+    """Retorna o resumo do Flight Recorder (últimos 10 turnos de voz com métricas)."""
+    return flight_recorder.summary()
+
+
+@app.get("/flight-recorder/{turn_id}")
+async def flight_recorder_turn(turn_id: str):
+    """Retorna o registro de um turno específico do Flight Recorder."""
+    record = flight_recorder.get(turn_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404, detail="Turno não encontrado no Flight Recorder"
+        )
+    return {
+        "turn_id": record.turn_id,
+        "status": record.status,
+        "started_at": record.started_at,
+        "audio_input_ms": record.audio_input_ms,
+        "asr_ms": record.asr_ms,
+        "llm_first_token_ms": record.llm_first_token_ms,
+        "tts_start_ms": record.tts_start_ms,
+        "first_audio_ms": record.first_audio_ms,
+        "llm_to_audio_ms": record.llm_to_audio_ms,
+        "e2e_backend_ms": record.e2e_backend_ms,
+        "turn_total_ms": record.turn_total_ms,
+        "wer": record.wer,
+        "mos_estimated": record.mos_estimated,
+    }
 
 
 @app.get("/health")
@@ -944,10 +1170,10 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
     latency_state = _LatencyState()
 
     # Processadores de latência posicionados em cada estágio do pipeline
-    latency_input = LatencyProcessor(rtvi, latency_state, "input")
-    latency_stt = LatencyProcessor(rtvi, latency_state, "stt")
-    latency_llm = LatencyProcessor(rtvi, latency_state, "llm")
-    latency_tts = LatencyProcessor(rtvi, latency_state, "tts")
+    latency_input = LatencyProcessor(rtvi, latency_state, "input", flight_recorder)
+    latency_stt = LatencyProcessor(rtvi, latency_state, "stt", flight_recorder)
+    latency_llm = LatencyProcessor(rtvi, latency_state, "llm", flight_recorder)
+    latency_tts = LatencyProcessor(rtvi, latency_state, "tts", flight_recorder)
 
     pipeline = Pipeline(
         [

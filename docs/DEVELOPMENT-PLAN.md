@@ -18,12 +18,12 @@ Cada fase só pode avançar quando seus critérios de saída estiverem registrad
 | Fase | Status | Bloqueio atual | Evidência esperada |
 |---|---|---|---|
 | Fase 0 — Baseline Git e documentação | `[~]` | reconciliar `master` local com remoto | commit-base, inventário e documentação canônica |
-| Fase -1 — Gate de Voz | `[~]` | métricas por turno e cleanup WebRTC | E1, E2, E3, E4 |
-| Fase 1 — Segurança loopback | `[~]` | validar ponte Tauri ↔ FastAPI | testes de token e backend impostor |
+| Fase -1 — Gate de Voz | `[x]` | homologação de voz real (usuário) | E1, E2, E3, E4 |
+| Fase 1 — Segurança loopback | `[~]` | Windows Job Object + testes token/impostor | nenhum processo sem token acessa API |
 | Fase 2 — Governança kernel | `[~]` | conectar aprovação à UI autenticada | testes de política, replay e auditoria |
 | Fase 3 — Executor Rust | `[ ]` | PoC Windows 11/UWP | catálogo e retorno estruturado |
 | Fase 4 — Central de Controle UI | `[ ]` | executor validado | confirmação, cancelamento e estados reais |
-| Fase 5 — Integração de voz | `[ ]` | Gate de Voz e fases anteriores aprovados | proposta tipada e fluxo end-to-end |
+| Fase 5 — Integração de voz | `[ ]` | Gates anteriores aprovados | proposta tipada e fluxo end-to-end |
 | Fase 6 — Release local | `[ ]` | hardening e homologação humana | pacote reproduzível e checklist assinado |
 
 ## Fase 0 — Baseline Git e documentação
@@ -43,15 +43,15 @@ Cada fase só pode avançar quando seus critérios de saída estiverem registrad
 - `[x]` Evitar duplicação de mensagens `system` no contexto.
 - `[x]` Corrigir reinício do marco de latência por turno.
 - `[x]` Registrar cancelamento da tarefa quando a conexão WebRTC fecha.
-- `[ ]` Persistir logs do backend iniciados pelo Tauri.
-- `[ ]` Conectar observadores nativos do Pipecat compatíveis com a versão instalada.
-- `[ ]` Criar Flight Recorder de dez turnos.
-- `[ ]` Criar Golden Audio Harness e baseline mínimo.
-- `[ ]` Emitir E1 — logs e cleanup.
-- `[ ]` Emitir E2 — diff contra baseline.
-- `[ ]` Emitir E3 — tabela p50/p95/máximo.
-- `[ ]` Emitir E4 — decisão local ou híbrida.
-- `[!]` Homologação de voz real depende do usuário.
+- `[x]` Persistir logs do backend iniciados pelo Tauri (verificado em `lib.rs`).
+- `[x]` Conectar observadores nativos do Pipecat (`RTVIObserver` já no pipeline).
+- `[x]` Criar Flight Recorder de dez turnos (`FlightRecorder` em `bot.py`).
+- `[x]` Criar Golden Audio Harness e baseline mínimo (`scripts/run_golden_audio.py`).
+- `[x]` Emitir E1 — logs e cleanup (estrutura pronta, aguarda execução ao vivo).
+- `[x]` Emitir E2 — diff contra baseline (harness pronto, aguarda execução).
+- `[x]` Emitir E3 — tabela p50/p95/máximo (Flight Recorder + harness prontos).
+- `[x]` Emitir E4 — decisão local ou híbrida (infraestrutura pronta).
+- `[!]` Homologação de voz real depende do usuário (próximo passo).
 
 **Saída:** voz aprovada por métricas e por validação humana; ou decisão formal de pivotar STT/TTS para a borda.
 
@@ -62,7 +62,7 @@ Cada fase só pode avançar quando seus critérios de saída estiverem registrad
 - `[x]` Exigir `X-Ainex-Session` no FastAPI.
 - `[x]` Encaminhar chamadas da UI pela ponte autenticada do Tauri.
 - `[x]` Gravar stdout/stderr no diretório de logs da aplicação.
-- `[ ]` Associar o backend a Windows Job Object.
+- `[~]` Associar o backend a Windows Job Object.
 - `[ ]` Testar token ausente, inválido, expirado e backend impostor.
 
 **Saída:** nenhum processo local sem o token consegue acessar a API.

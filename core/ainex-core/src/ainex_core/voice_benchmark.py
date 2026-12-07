@@ -14,9 +14,9 @@ import argparse
 import csv
 import json
 import time
-from dataclasses import dataclass, asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Callable
 
 try:
     import jiwer
@@ -185,8 +185,14 @@ def save_csv(report: BenchmarkReport, output_path: Path) -> None:
         writer = csv.DictWriter(
             f,
             fieldnames=[
-                "provider", "model", "audio_file", "transcription",
-                "reference", "latency_ms", "wer", "timestamp",
+                "provider",
+                "model",
+                "audio_file",
+                "transcription",
+                "reference",
+                "latency_ms",
+                "wer",
+                "timestamp",
             ],
         )
         writer.writeheader()
@@ -199,19 +205,25 @@ def main() -> None:
         description="Benchmark A/B de provedores STT para AINEX NEXUS"
     )
     parser.add_argument(
-        "--audio-dir", required=True, type=Path,
+        "--audio-dir",
+        required=True,
+        type=Path,
         help="Diretório com arquivos .wav de entrada",
     )
     parser.add_argument(
-        "--reference-dir", type=Path,
+        "--reference-dir",
+        type=Path,
         help="Diretório com transcrições de referência .txt (para WER)",
     )
     parser.add_argument(
-        "--output", type=Path, default=Path("./benchmark_report.json"),
+        "--output",
+        type=Path,
+        default=Path("./benchmark_report.json"),
         help="Caminho do relatório JSON de saída",
     )
     parser.add_argument(
-        "--csv", type=Path,
+        "--csv",
+        type=Path,
         help="Caminho opcional para exportar CSV detalhado",
     )
     args = parser.parse_args()

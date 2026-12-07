@@ -26,7 +26,13 @@ flowchart LR
   AR --> AE[Approval Engine]
   AR --> AU[Audit Engine]
   AR --> STORE
+  PC --> FR[Flight Recorder]
+  FR --> MET[Métricas p50/p95/max]
 ```
+
+O bloco Governance Core é uma fundação de execução autorizada. A conversa Pipecat ainda não encaminha pedidos do modelo ao `AgentRuntime`; texto do modelo não executa capacidades. A única capacidade registrada é `memory.search`. Não há ferramentas de shell ou acesso geral ao sistema de arquivos.
+
+**Observabilidade de voz (Fase -1):** Flight Recorder circular de 10 turnos captura métricas por estágio (ASR, LLM, TTS, E2E) e expõe via `GET /flight-recorder`. Golden Audio Harness (`scripts/run_golden_audio.py`) executa 5 áudios fixtures em modo headless ou ao vivo (`--live` via WebRTC/RTVI) para baseline de latência e decisão local/híbrida.
 
 O bloco Governance Core é uma fundação de execução autorizada. A conversa Pipecat ainda não encaminha pedidos do modelo ao `AgentRuntime`; texto do modelo não executa capacidades. A única capacidade registrada é `memory.search`. Não há ferramentas de shell ou acesso geral ao sistema de arquivos.
 
@@ -72,6 +78,9 @@ Handlers rodam em um pool limitado de quatro workers. Timeout solicita cancelame
 | `POST /chat/text` | Conversa textual via NVIDIA, com áudio TTS opcional. |
 | `/rtvi/signal` | Oferta/renegociação de sessão SmallWebRTC. |
 | `/memories` | CRUD, pesquisa, estatísticas e operações de backup/restauração do Memory Core. |
+| `GET /flight-recorder` | Resumo do Flight Recorder (últimos 10 turnos com p50/p95/max de E2E e turn total). |
+| `GET /flight-recorder/{turn_id}` | Registro detalhado de um turno específico. |
+| `GET /metrics` | Métricas Prometheus (latência ASR/LLM/TTS/E2E, turns, errors, WER, MOS). |
 
 O backend vincula-se a `127.0.0.1:7860`, aceita hosts locais conhecidos, restringe origens CORS e rejeita mutações de origem externa. Todas as rotas também exigem o token aleatório da sessão Tauri, que o host envia no proxy HTTP. Esse bearer token impede chamadas locais sem credencial, mas não é uma fronteira forte contra processo comprometido sob a mesma conta Windows; o risco residual está registrado em `TECHNICAL_DEBT.md` P2.
 

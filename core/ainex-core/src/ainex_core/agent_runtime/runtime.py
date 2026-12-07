@@ -155,10 +155,17 @@ class AgentRuntime:
 
             token = CancellationToken()
             handler_started = True
-            task = asyncio.create_task(asyncio.to_thread(_invoke_handler, self.registry.handler(capability_id), parameters, token))
+            task = asyncio.create_task(
+                asyncio.to_thread(
+                    _invoke_handler,
+                    self.registry.handler(capability_id),
+                    parameters,
+                    token,
+                )
+            )
             try:
                 value = await asyncio.wait_for(
-                    asyncio.shield(asyncio.wrap_future(worker)),
+                    asyncio.shield(asyncio.wrap_future(task)),
                     timeout=definition.timeout_seconds,
                 )
             except TimeoutError as exc:
@@ -174,7 +181,7 @@ class AgentRuntime:
                     result="timeout_pending",
                     error="TimeoutError",
                 )
-                worker.add_done_callback(
+                task.add_done_callback(
                     lambda finished: self._record_late_result(
                         finished,
                         attempt_id,
@@ -202,7 +209,7 @@ class AgentRuntime:
                     result="cancel_pending",
                     error="CancelledError",
                 )
-                worker.add_done_callback(
+                task.add_done_callback(
                     lambda finished: self._record_late_result(
                         finished,
                         attempt_id,
@@ -236,10 +243,32 @@ class AgentRuntime:
             raise
         except (PermissionDeniedError, ApprovalError, ValueError, LookupError) as exc:
             if handler_started:
-                self.audit.record(execution_id=attempt_id, capability_id=capability_id, requester=context.requester, resource=resource, operation=operation, policy_decision="allowed", approval_id=approval_id, result="error", error=type(exc).__name__)
+                self.audit.record(
+                    execution_id=attempt_id,
+                    capability_id=capability_id,
+                    requester=context.requester,
+                    resource=resource,
+                    operation=operation,
+                    policy_decision="allowed",
+                    approval_id=approval_id,
+                    result="error",
+                    error=type(exc).__name__,
+                )
                 raise
-            self.audit.record(execution_id=attempt_id, capability_id=capability_id, requester=context.requester, resource=resource, operation=operation, policy_decision="denied", approval_id=approval_id, result="blocked", error=type(exc).__name__)
-            raise ExecutionBlockedError(str(exc), execution_id=attempt_id, approval_id=approval_id) from exc
+            self.audit.record(
+                execution_id=attempt_id,
+                capability_id=capability_id,
+                requester=context.requester,
+                resource=resource,
+                operation=operation,
+                policy_decision="denied",
+                approval_id=approval_id,
+                result="blocked",
+                error=type(exc).__name__,
+            )
+            raise ExecutionBlockedError(
+                str(exc), execution_id=attempt_id, approval_id=approval_id
+            ) from exc
         except Exception as exc:
             self.audit.record(
                 execution_id=attempt_id,

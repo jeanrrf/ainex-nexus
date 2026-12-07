@@ -5,9 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from ainex_core import memory_api
 from ainex_core.bot import app
-from ainex_core.memory_store import SQLiteMemoryStore
 
 
 @pytest.fixture

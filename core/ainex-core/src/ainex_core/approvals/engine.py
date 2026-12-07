@@ -84,7 +84,9 @@ class ApprovalEngine:
         )
         return request
 
-    def decide(self, approval_id: str, *, approved: bool, decided_by: str) -> ApprovalRequest:
+    def decide(
+        self, approval_id: str, *, approved: bool, decided_by: str
+    ) -> ApprovalRequest:
         request = self.get(approval_id)
         if request.requester == decided_by:
             raise ApprovalError("O solicitante não pode aprovar a própria execução")

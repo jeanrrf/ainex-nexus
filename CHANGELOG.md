@@ -98,3 +98,29 @@ Registro das missões e alterações efetivamente concluídas na AINEX NEXUS.
 - Formatados os módulos Python ativos; adicionados estados auditáveis para início, timeout e encerramento tardio; expandida a validação de persistência da memória.
 - Atualizada a documentação operacional e arquitetural para descrever o desktop Tauri/React, Pipecat/NVIDIA e Governance Core atuais.
 - Dados locais do Memory Core e registros de feedback de voz foram preservados.
+
+## Missão 012 — Fase -1: Gate de Voz (Flight Recorder + Golden Audio Harness)
+
+- **Flight Recorder de 10 turnos** (`core/ainex-core/src/ainex_core/bot.py`):
+  - `TurnRecord` dataclass com métricas por estágio (ASR, LLM first token, TTS start, first audio, LLM→audio, E2E backend, turn total, WER, MOS estimado, status)
+  - `FlightRecorder` buffer circular `deque(maxlen=10)` com índice por `turn_id`
+  - Endpoints `GET /flight-recorder` (resumo com p50/p95/max) e `GET /flight-recorder/{turn_id}`
+  - Integração nos 4 `LatencyProcessor` (input, stt, llm, tts) do pipeline Pipecat
+  - Correção de preservação de `turn_id` entre estágios via `_LatencyState.start_turn()`
+
+- **Golden Audio Harness reescrito** (`scripts/run_golden_audio.py`):
+  - Modo headless (simulado): injeta chunks de 20 ms nos 5 `.wav` fixtures, registra no Flight Recorder
+  - Modo ao vivo (`--live`): conecta ao backend em `127.0.0.1:7860`, sinalização WebRTC/RTVI via `/rtvi/signal`, lê métricas reais do `/flight-recorder/{turn_id}`
+  - Agregação p50/p95/max/min/mean/count por estágio e entre todos os arquivos
+
+- **Correção de bug no AgentRuntime** (`core/ainex-core/src/ainex_core/agent_runtime/runtime.py`):
+  - Variável `worker` → `task` (NameError que impedia execução de capacidades)
+
+- **Qualidade de código validada**:
+  - Ruff check/format: 0 erros (6 corrigidos automaticamente)
+  - Python compileall: OK
+  - TypeScript tsc --noEmit: OK
+  - Vite build: OK (warning chunk > 500kB - TECHNICAL_DEBT.md P4)
+  - Cargo check: OK
+  - Testes API: 4/4 PASS
+  - Testes Governança: 9/21 PASS (12 falhas pre-existentes no design de aprovações)

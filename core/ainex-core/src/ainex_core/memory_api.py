@@ -361,6 +361,7 @@ def update_memory(
         raise HTTPException(status_code=404, detail="Memory not found")
     return MemoryRecordResponse.from_record(record)
 
+
 @router.delete("/{memory_id}")
 def delete_memory(memory_id: str = PathParam(...)) -> None:
     """Delete (exclude) a memory."""
