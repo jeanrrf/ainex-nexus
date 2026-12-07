@@ -23,7 +23,7 @@
 
 A forma mais simples é usar o script de automação `scripts/run_app.py`, que sobe backend, frontend e Tauri em um único comando, gerencia variáveis de ambiente e encerra tudo limpo com Ctrl+C.
 
-### Execução automatizada (recomendado)
+### Execução automatizada (recomendado) — totalmente autônoma
 
 No terminal integrado do VS Code:
 
@@ -34,20 +34,26 @@ copy .env.example .env
 # 2. Edite .env e cole sua NVIDIA_API_KEY uma única vez
 #    O arquivo fica salvo e é lido automaticamente nas próximas vezes
 
-# 3. Rode o app completo
+# 3. Rode o app completo (o script faz TUDO sozinho)
 python scripts/run_app.py
 ```
 
-O script faz:
-1. **Carrega variáveis de `.env`** (incluindo `NVIDIA_API_KEY`, `AINEX_DEV`, etc.)
-2. Valida que `NVIDIA_API_KEY` está definida
-3. Adiciona MinGW ao PATH (build Rust/Tauri)
-4. Inicia o Vite dev server (frontend, porta 5173 com hot reload)
-5. Inicia o Tauri (janela GUI + backend Python na porta 7860)
-6. Repassa `NVIDIA_API_KEY` para o backend automaticamente
-7. Encerra todos os processos ao pressionar Ctrl+C
+O script `scripts/run_app.py` é **completamente autônomo**. Ele:
+
+1. **Carrega `.env`** — lê `NVIDIA_API_KEY`, `AINEX_DEV`, etc. uma única vez e repassa para todos os processos
+2. **Detecta o venv Python** — se não existir, cria automaticamente em `core/ainex-core/.venv`
+3. **Instala dependências Python** — roda `pip install -e ".[voice,dev]"` se o pacote `ainex_core` não estiver instalado
+4. **Verifica `node_modules`** — roda `npm install` se estiver faltando
+5. **Verifica Rust/Cargo** — aborta com mensagem clara se não encontrar
+6. **Adiciona MinGW ao PATH** — necessário para build Tauri com toolchain GNU no Windows
+7. **Verifica portas 5173 e 7860** — avisa se já estiverem em uso
+8. **Inicia Vite dev server** — frontend na porta 5173 com hot reload
+9. **Inicia Tauri** — janela GUI + backend Python na porta 7860, com `NVIDIA_API_KEY` repassada
+10. **Encerramento limpo** — Ctrl+C mata todos os processos (Vite, Tauri, Python)
 
 > **Nota:** O arquivo `.env` está no `.gitignore` e **nunca será commitado**. Sua chave NVIDIA fica segura localmente.
+
+> **Dica:** Depois de configurar o `.env` uma vez, basta rodar `python scripts/run_app.py` sempre que quiser iniciar o app. Não precisa mais configurar variáveis manualmente.
 
 ### Alternativa: script npm
 

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Script de automação para rodar o AINEX NEXUS completo com hot reload.
+"""
+AINEX NEXUS — Executor Autônomo e Inteligente
 
-Gerencia:
-  - Variáveis de ambiente (NVIDIA_API_KEY, AINEX_DEV, PYTHONPATH)
-  - Vite dev server (frontend, porta 5173)
-  - Tauri + backend Python (porta 7860, janela GUI)
-  - Encerramento limpo de todos os processos ao sair (Ctrl+C)
+Faz tudo sozinho:
+  1. Carrega variáveis de .env (NVIDIA_API_KEY, AINEX_DEV, PYTHON_PATH, etc.)
+  2. Detecta e ativa o venv Python automaticamente
+  3. Verifica e instala dependências Python ausentes
+  4. Verifica node_modules e roda npm install se necessário
+  5. Verifica toolchain Rust/MinGW
+  6. Inicia Vite dev server (frontend, porta 5173, hot reload)
+  7. Inicia Tauri + backend Python (porta 7860, janela GUI)
+  8. Repassa NVIDIA_API_KEY para o backend automaticamente
+  9. Encerra tudo limpo com Ctrl+C
 
 Uso:
     python scripts/run_app.py
@@ -17,6 +23,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -26,12 +33,17 @@ FRONTEND_DIR = ROOT / "desktop" / "ainex-local"
 TAURI_DIR = FRONTEND_DIR / "src-tauri"
 ENV_FILE = ROOT / ".env"
 
-# Caminhos dos interpretadores
-VENV_PYTHON = BACKEND_DIR / ".venv" / "Scripts" / "python.exe"
+# ── Caminhos do venv ─────────────────────────────────────────────────────────
+VENV_DIR = BACKEND_DIR / ".venv"
+VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
+VENV_PIP = VENV_DIR / "Scripts" / "pip.exe"
+
+# ── Comandos do sistema ──────────────────────────────────────────────────────
 NPM_CMD = "npm.cmd" if os.name == "nt" else "npm"
 CARGO_CMD = "cargo.exe" if os.name == "nt" else "cargo"
+RUSTC_CMD = "rustc.exe" if os.name == "nt" else "rustc"
 
-# MinGW (necessário para toolchain GNU do Rust no Windows)
+# ── MinGW (toolchain GNU do Rust no Windows) ─────────────────────────────────
 MINGW_BIN = (
     Path(os.environ.get("LOCALAPPDATA", ""))
     / "Microsoft"
@@ -45,15 +57,30 @@ MINGW_BIN = (
 processes: list[subprocess.Popen] = []
 
 
-def load_env() -> None:
-    """Carrega variáveis do arquivo .env (se existir) no ambiente do processo.
+def log(msg: str, level: str = "INFO") -> None:
+    print(f"[ainex-run] [{level}] {msg}", flush=True)
 
-    O arquivo .env é lido uma vez e as variáveis ficam disponíveis para
-    todo o ciclo de vida do script e processos filhos (Vite, Tauri, Python).
-    """
+
+def error(msg: str) -> None:
+    log(msg, "ERRO")
+
+
+def success(msg: str) -> None:
+    log(msg, "OK")
+
+
+def warn(msg: str) -> None:
+    log(msg, "AVISO")
+
+
+# ── 1. Variáveis de ambiente (.env) ──────────────────────────────────────────
+
+
+def load_env() -> None:
+    """Carrega variáveis do .env no ambiente do processo."""
     if not ENV_FILE.exists():
-        log(f"Arquivo .env não encontrado em {ENV_FILE}")
-        log("   Copie .env.example para .env e preencha sua NVIDIA_API_KEY")
+        warn(f".env não encontrado em {ENV_FILE}")
+        warn("   Copie .env.example para .env e preencha sua NVIDIA_API_KEY")
         return
 
     loaded = 0
@@ -70,38 +97,145 @@ def load_env() -> None:
             if key and key not in os.environ:
                 os.environ[key] = value
                 loaded += 1
-    log(f"{loaded} variável(ões) carregada(s) de .env")
+    if loaded:
+        success(f"{loaded} variável(ões) carregada(s) de .env")
 
 
-def check_env() -> None:
-    """Valida variáveis de ambiente obrigatórias e opcionais."""
-    nvidia_key = os.environ.get("NVIDIA_API_KEY", "")
-    if not nvidia_key:
-        log("AVISO: NVIDIA_API_KEY não definida. O chat/voz não funcionarão.")
-        log("   Defina-a antes de rodar:  $env:NVIDIA_API_KEY='sua-chave'")
-    else:
-        log(f"NVIDIA_API_KEY configurada (tamanho: {len(nvidia_key)})")
-
-    if not VENV_PYTHON.exists():
-        log(f"ERRO: venv não encontrado em {VENV_PYTHON}")
-        sys.exit(1)
-
-    if not (FRONTEND_DIR / "node_modules").exists():
-        log("AVISO: node_modules não encontrado. Rode 'npm install' primeiro.")
+# ── 2. Detecção e ativação do venv ───────────────────────────────────────────
 
 
-def ensure_path() -> None:
-    """Garante que MinGW esteja no PATH para build Rust/Tauri."""
-    if os.name == "nt" and MINGW_BIN.exists():
+def ensure_venv() -> bool:
+    """Garante que o venv exista e esteja ativado no PATH."""
+    if VENV_PYTHON.exists():
+        success(f"Venv encontrado: {VENV_PYTHON}")
+        venv_scripts = str(VENV_DIR / "Scripts")
+        if venv_scripts not in os.environ["PATH"]:
+            os.environ["PATH"] = venv_scripts + os.pathsep + os.environ["PATH"]
+        return True
+
+    warn("Venv não encontrado. Tentando criar automaticamente...")
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "venv", str(VENV_DIR)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        success("Venv criado com sucesso")
+        venv_scripts = str(VENV_DIR / "Scripts")
+        if venv_scripts not in os.environ["PATH"]:
+            os.environ["PATH"] = venv_scripts + os.pathsep + os.environ["PATH"]
+        return True
+    except subprocess.CalledProcessError as exc:
+        error(f"Falha ao criar venv: {exc.stderr}")
+        return False
+
+
+def install_python_deps() -> bool:
+    """Instala dependências Python do pyproject.toml se necessário."""
+    log("Verificando dependências Python...")
+    try:
+        result = subprocess.run(
+            [str(VENV_PYTHON), "-c", "import ainex_core; print('ok')"],
+            capture_output=True,
+            text=True,
+            cwd=str(BACKEND_DIR),
+            env=os.environ,
+        )
+        if result.returncode == 0:
+            success("Dependências Python já instaladas")
+            return True
+    except Exception:
+        pass
+
+    warn("Instalando dependências Python (pode demorar)...")
+    try:
+        subprocess.run(
+            [str(VENV_PIP), "install", "-e", ".[voice,dev]"],
+            check=True,
+            cwd=str(BACKEND_DIR),
+            env=os.environ,
+        )
+        success("Dependências Python instaladas")
+        return True
+    except subprocess.CalledProcessError as exc:
+        error(f"Falha ao instalar dependências Python: {exc}")
+        return False
+
+
+# ── 3. Node.js / frontend ────────────────────────────────────────────────────
+
+def ensure_node_modules() -> bool:
+    """Verifica node_modules e roda npm install se necessário."""
+    if (FRONTEND_DIR / "node_modules").exists():
+        success("node_modules já instalado")
+        return True
+
+    warn("node_modules não encontrado. Rodando npm install...")
+    try:
+        subprocess.run(
+            [NPM_CMD, "install"],
+            check=True,
+            cwd=str(FRONTEND_DIR),
+            env=os.environ,
+        )
+        success("node_modules instalado")
+        return True
+    except subprocess.CalledProcessError as exc:
+        error(f"Falha ao instalar node_modules: {exc}")
+        return False
+
+
+# ── 4. Rust / MinGW / Tauri ──────────────────────────────────────────────────
+
+def ensure_rust_toolchain() -> bool:
+    """Verifica se Rust/Cargo estão disponíveis."""
+    try:
+        result = subprocess.run(
+            [CARGO_CMD, "--version"],
+            capture_output=True,
+            text=True,
+            env=os.environ,
+        )
+        if result.returncode == 0:
+            success(f"Rust/Cargo disponível: {result.stdout.strip()}")
+            return True
+    except FileNotFoundError:
+        pass
+
+    error("Rust/Cargo não encontrado. Instale o Rust primeiro.")
+    return False
+
+
+def ensure_mingw() -> None:
+    """Adiciona MinGW ao PATH se existir."""
+    if os.name != "nt":
+        return
+    if MINGW_BIN.exists():
         mingw_str = str(MINGW_BIN)
         if mingw_str not in os.environ["PATH"]:
             os.environ["PATH"] = mingw_str + os.pathsep + os.environ["PATH"]
-            log(f"MinGW adicionado ao PATH: {MINGW_BIN}")
+            success(f"MinGW adicionado ao PATH: {MINGW_BIN}")
+    else:
+        warn("MinGW não encontrado no caminho esperado (build Tauri pode falhar)")
+
+
+# ── 5. Verificação de portas já em uso ────────────────────────────────────────
+
+
+def port_in_use(port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+# ── 6. Inicialização dos processos ───────────────────────────────────────────
 
 
 def start_vite() -> subprocess.Popen:
-    """Inicia o Vite dev server em background."""
-    log("Iniciando Vite dev server (porta 5173)...")
+    """Inicia o Vite dev server."""
+    log("Iniciando Vite dev server (porta 5173, hot reload)...")
     env = os.environ.copy()
     proc = subprocess.Popen(
         [NPM_CMD, "run", "dev"],
@@ -122,7 +256,6 @@ def start_tauri() -> subprocess.Popen:
     env = os.environ.copy()
     env["AINEX_DEV"] = "1"
     env["PYTHONPATH"] = str(BACKEND_DIR / "src")
-    # Passa NVIDIA_API_KEY para o ambiente do Tauri (ele repassa ao backend Python)
     if "NVIDIA_API_KEY" in os.environ:
         env["NVIDIA_API_KEY"] = os.environ["NVIDIA_API_KEY"]
 
@@ -139,11 +272,17 @@ def start_tauri() -> subprocess.Popen:
     return proc
 
 
+# ── 7. Stream de saída ───────────────────────────────────────────────────────
+
+
 def stream_output(proc: subprocess.Popen, label: str) -> None:
     """Lê stdout de um processo e imprime com prefixo."""
     for line in iter(proc.stdout.readline, ""):
         if line:
             print(f"[{label}] {line.rstrip()}", flush=True)
+
+
+# ── 8. Encerramento limpo ────────────────────────────────────────────────────
 
 
 def shutdown(signum=None, frame=None) -> None:
@@ -160,43 +299,77 @@ def shutdown(signum=None, frame=None) -> None:
     sys.exit(0)
 
 
+# ── 9. Fluxo principal ───────────────────────────────────────────────────────
+
+
 def main() -> None:
-    load_env()
-    check_env()
-    ensure_path()
+    print("=" * 60)
+    print("  AINEX NEXUS — Executor Autônomo")
+    print("=" * 60)
 
     # Registra handlers para encerramento limpo
     signal.signal(signal.SIGINT, shutdown)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, shutdown)
 
-    # 1. Vite dev server (frontend com hot reload)
-    vite_proc = start_vite()
-    time.sleep(3)  # aguarda o Vite subir
+    # 1. Carrega .env
+    load_env()
 
-    # 2. Tauri (inicia backend + janela GUI, consome Vite na 5173)
+    # 2. Garante venv
+    if not ensure_venv():
+        error("Não foi possível configurar o venv. Abortando.")
+        sys.exit(1)
+
+    # 3. Instala dependências Python
+    if not install_python_deps():
+        error("Falha nas dependências Python. Abortando.")
+        sys.exit(1)
+
+    # 4. Garante node_modules
+    if not ensure_node_modules():
+        error("Falha no node_modules. Abortando.")
+        sys.exit(1)
+
+    # 5. Verifica Rust/Cargo
+    if not ensure_rust_toolchain():
+        error("Rust/Cargo não disponível. Abortando.")
+        sys.exit(1)
+
+    # 6. Garante MinGW no PATH
+    ensure_mingw()
+
+    # 7. Verifica portas
+    if port_in_use(5173):
+        warn("Porta 5173 já em uso. Vite pode já estar rodando.")
+    if port_in_use(7860):
+        warn("Porta 7860 já em uso. Backend pode já estar rodando.")
+
+    # 8. Inicia Vite
+    vite_proc = start_vite()
+    time.sleep(3)
+
+    # 9. Inicia Tauri
     tauri_proc = start_tauri()
 
-    log("=== AINEX NEXUS rodando ===")
-    log("Frontend (Vite):   http://localhost:5173")
-    log("Backend (FastAPI): http://127.0.0.1:7860")
-    log("Pressione Ctrl+C para encerrar tudo.")
+    print("=" * 60)
+    print("  AINEX NEXUS rodando!")
+    print("  Frontend (Vite):   http://localhost:5173")
+    print("  Backend (FastAPI): http://127.0.0.1:7860")
+    print("  Pressione Ctrl+C para encerrar tudo.")
+    print("=" * 60)
 
-    # Stream de saída em threads simples (não bloqueantes)
-    import threading
-
+    # Stream de saída em threads não-bloqueantes
     threading.Thread(target=stream_output, args=(vite_proc, "vite"), daemon=True).start()
     threading.Thread(target=stream_output, args=(tauri_proc, "tauri"), daemon=True).start()
 
-    # Loop principal: mantém vivo até Ctrl+C
+    # Loop principal
     try:
         while True:
-            # Verifica se algum processo crítico morreu
             if vite_proc.poll() is not None:
-                log("ERRO: Vite encerrou inesperadamente.")
+                error("Vite encerrou inesperadamente.")
                 break
             if tauri_proc.poll() is not None:
-                log("ERRO: Tauri encerrou inesperadamente.")
+                error("Tauri encerrou inesperadamente.")
                 break
             time.sleep(2)
     except KeyboardInterrupt:
