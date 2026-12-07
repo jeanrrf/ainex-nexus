@@ -237,10 +237,9 @@ def ensure_rust_and_mingw() -> bool:
 # ── 5. Limpeza de processos órfãos ───────────────────────────────────────────
 
 
-def kill_process_on_port(port: int) -> None:
-    """Mata qualquer processo escutando na porta especificada (Windows)."""
-    if os.name != "nt":
-        return
+def _get_pids_on_port(port: int) -> list[str]:
+    """Retorna os PIDs de processos escutando na porta especificada (Windows)."""
+    pids: list[str] = []
     try:
         result = subprocess.run(
             ["netstat", "-ano", "-p", "TCP"],
@@ -253,14 +252,44 @@ def kill_process_on_port(port: int) -> None:
                 if len(parts) >= 5:
                     pid = parts[-1]
                     if pid.isdigit() and pid != str(os.getpid()):
-                        log(f"Encerrando processo órfão na porta {port} (PID {pid})...", "WARN")
-                        subprocess.run(
-                            ["taskkill", "/PID", pid, "/F"],
-                            capture_output=True,
-                            text=True,
-                        )
+                        pids.append(pid)
     except Exception as exc:
         warn(f"Não foi possível verificar porta {port}: {exc}")
+    return pids
+
+
+def _wait_for_port_free(port: int, max_wait_sec: float = 5.0) -> bool:
+    """Aguarda até que a porta esteja livre, retornando True se liberada."""
+    import time as _time
+
+    deadline = _time.monotonic() + max_wait_sec
+    while _time.monotonic() < deadline:
+        if not _get_pids_on_port(port):
+            return True
+        _time.sleep(0.25)
+    return False
+
+
+def kill_process_on_port(port: int) -> None:
+    """Mata qualquer processo escutando na porta especificada (Windows).
+
+    Tenta encerrar árvores de processos e aguarda a liberação real da porta
+    antes de retornar, evitando erros de "port already in use" ao reiniciar.
+    """
+    if os.name != "nt":
+        return
+    pids = _get_pids_on_port(port)
+    if not pids:
+        return
+    for pid in pids:
+        log(f"Encerrando processo órfão na porta {port} (PID {pid})...", "WARN")
+        subprocess.run(
+            ["taskkill", "/PID", pid, "/T", "/F"],
+            capture_output=True,
+            text=True,
+        )
+    if not _wait_for_port_free(port):
+        warn(f"Porta {port} ainda ocupada após tentativas de encerramento.")
 
 
 # ── 6. Inicialização dos processos ───────────────────────────────────────────
@@ -372,6 +401,13 @@ def main() -> None:
     kill_process_on_port(5173)
     kill_process_on_port(7860)
     time.sleep(1)
+
+    # Verifica se as portas estão realmente livres antes de prosseguir
+    remaining_5173 = _get_pids_on_port(5173)
+    remaining_7860 = _get_pids_on_port(7860)
+    if remaining_5173 or remaining_7860:
+        warn(f"Portas ainda ocupadas: 5173={remaining_5173}, 7860={remaining_7860}")
+        warn("Tente encerrar manualmente os processos e reiniciar o executor.")
 
     # 7. Inicia Vite dev server (porta 5173)
     vite_proc = start_vite()

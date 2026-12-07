@@ -299,7 +299,8 @@ fn wait_for_backend(child: &mut Option<Child>, token: &str, log_path: &Path) -> 
 fn backend_http_request(token: &str, request: BackendRequest) -> Result<BackendResponse, String> {
   let allowed_path = request.path.starts_with("/memories")
     || request.path == "/chat/text"
-    || request.path == "/rtvi/signal";
+    || request.path == "/rtvi/signal"
+    || request.path == "/health";
   if !allowed_path || !matches!(request.method.as_str(), "GET" | "POST" | "PUT" | "DELETE") {
     return Err("rota ou método não permitido".to_string());
   }
@@ -380,7 +381,15 @@ fn start_backend_process(app: AppHandle) -> Result<String, String> {
 
   match fetch_backend_health(None) {
     HealthProbe::Unavailable(_) => {}
-    HealthProbe::Healthy(_) | HealthProbe::HttpError(_) => {
+    HealthProbe::Healthy(_) => {
+      // Backend já responde (ex.: iniciado por instância anterior com AINEX_DEV=1).
+      // Adotamos a instância existente: geramos um novo token de sessão Tauri e
+      // seguimos, já que em modo dev o backend não valida o token.
+      let token = new_session_token()?;
+      *state.session_token.lock().map_err(|err| err.to_string())? = Some(token.clone());
+      return Ok("backend já está em execução".to_string());
+    }
+    HealthProbe::HttpError(_) => {
       return Err(
     "Um serviço já responde na porta 7860, mas não aceita a sessão desta janela. Feche a instância AINEX anterior antes de iniciar outra."
      .to_string(),
