@@ -9,9 +9,10 @@ Faz tudo sozinho:
   4. Verifica node_modules e roda npm install se necessário
   5. Verifica toolchain Rust/MinGW
   6. Mata processos órfãos nas portas 5173 e 7860
-  7. Inicia Tauri (que gerencia Vite via beforeDevCommand + backend Python)
-  8. Repassa NVIDIA_API_KEY para o backend automaticamente
-  9. Encerra tudo limpo com Ctrl+C
+  7. Inicia Vite dev server (porta 5173, hot reload)
+  8. Inicia Tauri (consome Vite na 5173 + sobe backend Python na 7860)
+  9. Repassa NVIDIA_API_KEY para o backend automaticamente
+  10. Encerra tudo limpo com Ctrl+C
 
 Uso:
     python scripts/run_app.py
@@ -262,8 +263,25 @@ def kill_process_on_port(port: int) -> None:
 # ── 6. Inicialização dos processos ───────────────────────────────────────────
 
 
+def start_vite() -> subprocess.Popen:
+    """Inicia o Vite dev server separado (necessário antes do Tauri)."""
+    log("Iniciando Vite dev server (porta 5173, hot reload)...")
+    env = os.environ.copy()
+    proc = subprocess.Popen(
+        [NPM_CMD, "run", "dev"],
+        cwd=str(FRONTEND_DIR),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    processes.append(proc)
+    return proc
+
+
 def start_tauri() -> subprocess.Popen:
-    """Inicia o Tauri (que sobe Vite via beforeDevCommand + backend Python)."""
+    """Inicia o Tauri (que consome Vite na 5173 e sobe o backend Python)."""
     log("Iniciando Tauri (janela GUI + backend na porta 7860)...")
     env = os.environ.copy()
     env["AINEX_DEV"] = "1"
@@ -352,22 +370,30 @@ def main() -> None:
     kill_process_on_port(7860)
     time.sleep(1)
 
-    # 7. Inicia Tauri (gerencia Vite via beforeDevCommand + backend Python)
+    # 7. Inicia Vite dev server (porta 5173)
+    vite_proc = start_vite()
+    time.sleep(5)  # aguarda o Vite subir
+
+    # 8. Inicia Tauri (consome Vite na 5173 + sobe backend Python)
     tauri_proc = start_tauri()
 
     print("=" * 60)
     print("  AINEX NEXUS rodando!")
-    print("  Frontend (Vite via Tauri):   http://localhost:5173")
-    print("  Backend (FastAPI):           http://127.0.0.1:7860")
+    print("  Frontend (Vite):           http://localhost:5173")
+    print("  Backend (FastAPI):         http://127.0.0.1:7860")
     print("  Pressione Ctrl+C para encerrar tudo.")
     print("=" * 60)
 
-    # Stream de saída em thread não-bloqueante
+    # Stream de saída em threads não-bloqueantes
+    threading.Thread(target=stream_output, args=(vite_proc, "vite"), daemon=True).start()
     threading.Thread(target=stream_output, args=(tauri_proc, "tauri"), daemon=True).start()
 
-    # Loop principal: monitora se o Tauri morreu
+    # Loop principal: monitora se algum processo morreu
     try:
         while True:
+            if vite_proc.poll() is not None:
+                error("Vite encerrou inesperadamente.")
+                break
             if tauri_proc.poll() is not None:
                 error("Tauri encerrou inesperadamente.")
                 break
