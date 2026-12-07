@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "ainex-task-planner",
+      "displayName": "AINEX Task Planner",
+      "description": "Canvas para planejamento de tarefas com drag-and-drop, dependências, status e prioridades",
+      "actions": [
+        {
+          "name": "get_tasks",
+          "description": "Obter todas as tarefas"
+        },
+        {
+          "name": "create_task",
+          "description": "Criar nova tarefa",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "minLength": 1 },
+              "description": { "type": "string" },
+              "status": { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"], "default": "pending" },
+              "priority": { "type": "string", "enum": ["low", "medium", "high", "critical"], "default": "medium" },
+              "depends_on": { "type": "array", "items": { "type": "string" }, "default": [] }
+            },
+            "required": ["title"]
+          }
+        },
+        {
+          "name": "update_task",
+          "description": "Atualizar tarefa existente",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "status": { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
+              "priority": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+              "depends_on": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["id"]
+          }
+        },
+        {
+          "name": "delete_task",
+          "description": "Excluir tarefa",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" }
+            },
+            "required": ["id"]
+          }
+        },
+        {
+          "name": "reorder_tasks",
+          "description": "Reordenar tarefas (drag-and-drop)",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "task_ids": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["task_ids"]
+          }
+        },
+        {
+          "name": "get_ready_tasks",
+          "description": "Obter tarefas prontas para iniciar (sem dependências pendentes)"
+        }
+      ]
+    }
+  ]
+}

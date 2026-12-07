@@ -112,6 +112,9 @@ class MemoryCreateRequest(BaseModel):
     state: str = Field(
         default="candidate", description="candidate | approved | deprecated | excluded"
     )
+    expires_at: str | None = Field(
+        default=None, description="ISO 8601 timestamp após o qual a memória expira"
+    )
 
     @field_validator("category", mode="before")
     def _validate_category(cls, v: str) -> str:
@@ -136,6 +139,7 @@ class MemoryUpdateRequest(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     relevance: float | None = Field(default=None, ge=0.0, le=1.0)
     state: str | None = None
+    expires_at: str | None = None
 
     @field_validator("category", mode="before")
     def _validate_category(cls, v: str | None) -> str | None:
@@ -173,6 +177,7 @@ class MemoryRecordResponse(BaseModel):
     state: str
     created_at: str
     updated_at: str
+    expires_at: str | None = None
 
     @classmethod
     def from_record(cls, record) -> MemoryRecordResponse:
@@ -187,6 +192,7 @@ class MemoryRecordResponse(BaseModel):
             state=record.state,
             created_at=record.created_at.isoformat(),
             updated_at=record.updated_at.isoformat(),
+            expires_at=record.expires_at.isoformat() if record.expires_at else None,
         )
 
     @classmethod
@@ -235,6 +241,7 @@ def create_memory(req: MemoryCreateRequest) -> Any:
             confidence=req.confidence,
             relevance=req.relevance,
             state=req.state,
+            expires_at=req.expires_at,
         )
     )
     return MemoryRecordResponse.from_record(record)
@@ -312,6 +319,14 @@ def restore_memory(
     return {"status": "restore_ok", "source": src_path.name}
 
 
+@router.post("/cleanup-expired")
+def cleanup_expired_memories() -> Any:
+    """Remove memórias expiradas (expires_at no passado). Retorna quantidade removida."""
+    store = _get_store()
+    removed = store.cleanup_expired()
+    return {"status": "cleanup_ok", "removed": removed}
+
+
 @router.get("/{memory_id}", response_model=MemoryRecordResponse)
 def get_memory(memory_id: str = PathParam(...)) -> Any:
     """Retrieve a memory by id."""
@@ -339,12 +354,12 @@ def update_memory(
         confidence=req.confidence if req else None,
         relevance=req.relevance if req else None,
         state=req.state if req else None,
+        expires_at=req.expires_at if req else None,
     )
     record = store.update(memory_id, patch)
     if record is None:
         raise HTTPException(status_code=404, detail="Memory not found")
     return MemoryRecordResponse.from_record(record)
-
 
 @router.delete("/{memory_id}")
 def delete_memory(memory_id: str = PathParam(...)) -> None:

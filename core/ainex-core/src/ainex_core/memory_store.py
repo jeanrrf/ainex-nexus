@@ -53,6 +53,7 @@ def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
         state=row["state"],
         created_at=_parse_iso(row["created_at"]),
         updated_at=_parse_iso(row["updated_at"]),
+        expires_at=_parse_iso(row["expires_at"]) if row["expires_at"] else None,
     )
 
 
@@ -149,8 +150,8 @@ class SQLiteMemoryStore(MemoryAdapter):
             conn.execute(
                 """
                 INSERT INTO memories
-                    (id, category, scope, content, source, confidence, relevance, state, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, category, scope, content, source, confidence, relevance, state, created_at, updated_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     memory_id,
@@ -163,6 +164,7 @@ class SQLiteMemoryStore(MemoryAdapter):
                     memory.state,
                     now,
                     now,
+                    memory.expires_at,
                 ),
             )
 
@@ -384,6 +386,9 @@ class SQLiteMemoryStore(MemoryAdapter):
         if patch.state is not None:
             updates.append("state = ?")
             params.append(patch.state)
+        if patch.expires_at is not None:
+            updates.append("expires_at = ?")
+            params.append(patch.expires_at)
 
         if not updates:
             return self._get_unlocked(memory_id)
@@ -531,6 +536,20 @@ class SQLiteMemoryStore(MemoryAdapter):
                     path.unlink(missing_ok=True)
         finally:
             source_conn.close()
+
+    def cleanup_expired(self) -> int:
+        """Remove memories whose expires_at is in the past. Returns count removed."""
+        return self._locked(self._cleanup_expired_unlocked)
+
+    def _cleanup_expired_unlocked(self) -> int:
+        now = _now_iso()
+        conn = self._require_conn()
+        with conn:
+            cur = conn.execute(
+                "DELETE FROM memories WHERE expires_at IS NOT NULL AND expires_at < ?",
+                (now,),
+            )
+            return cur.rowcount
 
     def close(self) -> None:
         """Release any held resources."""

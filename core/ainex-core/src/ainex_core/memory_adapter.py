@@ -26,6 +26,7 @@ class MemoryRecord:
     state: str
     created_at: datetime
     updated_at: datetime
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class MemoryCreateInput:
     confidence: float = 1.0
     relevance: float = 1.0
     state: str = "candidate"
+    expires_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class MemoryUpdateInput:
     confidence: float | None = None
     relevance: float | None = None
     state: str | None = None
+    expires_at: str | None = None
 
 
 class MemoryAdapter:

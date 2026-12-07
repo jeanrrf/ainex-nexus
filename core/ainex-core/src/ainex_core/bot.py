@@ -13,15 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import io
 import ipaddress
+import json
 import logging
 import os
 import sys
 import time
 import uuid
 import wave
+from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,6 +33,13 @@ import riva.client
 import riva.client.proto.riva_audio_pb2 as raudio
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import Counter, Gauge, Histogram, generate_latest
+from starlette.responses import PlainTextResponse
+
+try:
+    import jiwer
+except ImportError:  # pragma: no cover — jiwer opcional, instalado com extra voice
+    jiwer = None  # type: ignore[assignment]
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
@@ -95,6 +105,145 @@ LOCAL_ALLOWED_ORIGINS = (
     "tauri://localhost",
 )
 
+# ── Challenge-response para auth mútua inter-processo (gap P2) ──────────
+
+_challenge_nonces: dict[str, float] = {}
+_CHALLENGE_TTL_SEC = 300  # 5 minutos
+
+
+@app.get("/auth/challenge")
+async def auth_challenge():
+    """Gera um nonce para challenge-response de autenticação mútua."""
+    nonce = uuid.uuid4().hex
+    _challenge_nonces[nonce] = time.monotonic()
+    # Limpar nonces expirados
+    now = time.monotonic()
+    expired = [k for k, v in _challenge_nonces.items() if now - v > _CHALLENGE_TTL_SEC]
+    for k in expired:
+        del _challenge_nonces[k]
+    return {"nonce": nonce, "ttl_sec": _CHALLENGE_TTL_SEC}
+
+
+def _verify_challenge_response(nonce: str, response: str, session_token: str) -> bool:
+    """Verifica HMAC-SHA256(nonce, session_token) == response."""
+    if nonce not in _challenge_nonces:
+        return False
+    expected = hmac.new(
+        session_token.encode("utf-8"),
+        nonce.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(response, expected)
+
+
+@app.middleware("http")
+async def mutual_auth_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Exige challenge-response para mutações (POST/PUT/PATCH/DELETE)."""
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        nonce = request.headers.get("X-Ainex-Challenge-Nonce", "")
+        response = request.headers.get("X-Ainex-Challenge-Response", "")
+        session_token = request.headers.get("X-Ainex-Session", "")
+
+        if not nonce or not response or not session_token:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Challenge-response obrigatório para mutações."},
+            )
+        if not _verify_challenge_response(nonce, response, session_token):
+            VOICE_ERRORS_TOTAL.labels(stage="auth").inc()
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Challenge-response inválido ou expirado."},
+            )
+    return await call_next(request)
+
+
+# ── Logging estruturado (JSON) + sanitização de secrets ─────────────────
+
+class _JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "ts": self.formatTime(record),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exc_info"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
+
+_handler = logging.StreamHandler(sys.stdout)
+_handler.setFormatter(_JsonFormatter())
+
+_SECRET_PATTERNS = [
+    ("NVIDIA_API_KEY", "NVIDIA_API_KEY"),
+    ("AINEX_SESSION_TOKEN", "AINEX_SESSION_TOKEN"),
+    ("Authorization", "Authorization"),
+    ("Bearer ", "Bearer "),
+    ("sk-", "sk-"),
+]
+
+
+def _sanitize_log_message(message: str) -> str:
+    """Remove possíveis secrets de mensagens de log."""
+    sanitized = message
+    for pattern in _SECRET_PATTERNS:
+        sanitized = sanitized.replace(pattern, "[REDACTED]")
+    return sanitized
+
+
+class _SanitizingLoggerAdapter(logging.LoggerAdapter):
+    def process(self, msg, kwargs):
+        return _sanitize_log_message(msg), kwargs
+
+
+_base_logger = logging.getLogger("ainex.bot")
+_base_logger.handlers = [_handler]
+_base_logger.setLevel(logging.INFO)
+_base_logger.propagate = False
+logger = _SanitizingLoggerAdapter(_base_logger, {})
+
+# ── Métricas Prometheus ─────────────────────────────────────────────────
+
+VOICE_TURNS_TOTAL = Counter(
+    "ainex_voice_turns_total",
+    "Total de turnos de voz processados",
+)
+VOICE_ERRORS_TOTAL = Counter(
+    "ainex_voice_errors_total",
+    "Total de erros no pipeline de voz",
+    ["stage"],
+)
+VOICE_ASR_LATENCY_MS = Histogram(
+    "ainex_voice_asr_latency_ms",
+    "Latência de ASR por turno (ms)",
+    buckets=(50, 100, 200, 300, 500, 750, 1000, 1500, 2000),
+)
+VOICE_LLM_LATENCY_MS = Histogram(
+    "ainex_voice_llm_latency_ms",
+    "Latência de LLM por turno (ms)",
+    buckets=(100, 250, 500, 750, 1000, 1500, 2000, 3000, 5000),
+)
+VOICE_TTS_LATENCY_MS = Histogram(
+    "ainex_voice_tts_latency_ms",
+    "Latência de TTS por turno (ms)",
+    buckets=(50, 100, 200, 300, 500, 750, 1000, 1500, 2000),
+)
+VOICE_E2E_LATENCY_MS = Histogram(
+    "ainex_voice_e2e_latency_ms",
+    "Latência end-to-end por turno (ms)",
+    buckets=(200, 500, 750, 1000, 1500, 2000, 3000, 5000),
+)
+VOICE_STT_WER = Gauge(
+    "ainex_voice_stt_wer",
+    "Word Error Rate do STT (último turno)",
+)
+VOICE_TTS_MOS = Gauge(
+    "ainex_voice_tts_mos",
+    "MOS estimado do TTS (último turno)",
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(LOCAL_ALLOWED_ORIGINS),
@@ -123,6 +272,30 @@ app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=["127.0.0.1", "localhost"],
 )
+
+
+# ── CSP headers ─────────────────────────────────────────────────────────
+
+_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "connect-src 'self' ws://127.0.0.1:7860 wss://127.0.0.1:7860; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self';"
+)
+
+
+@app.middleware("http")
+async def csp_middleware(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Adiciona cabeçalhos CSP estritos a todas as respostas."""
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = _CSP_POLICY
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @app.middleware("http")
@@ -259,6 +432,21 @@ class _LatencyState:
         self.transcription_time = transcription_time
 
 
+def _estimate_mos(tts_latency_ms: float) -> float:
+    """Estima MOS (Mean Opinion Score) baseado na latência de TTS.
+
+    Heurística simples: latência baixa → MOS alto, latência alta → MOS baixo.
+    Valores de referência: < 200ms ≈ 4.5, 200-500ms ≈ 4.0, > 1000ms ≈ 3.0.
+    """
+    if tts_latency_ms <= 200:
+        return 4.5
+    if tts_latency_ms <= 500:
+        return 4.0
+    if tts_latency_ms <= 1000:
+        return 3.5
+    return 3.0
+
+
 class LatencyProcessor(FrameProcessor):
     """Mede latência por estágio (ASR → LLM → TTS) e envia via RTVI para o frontend.
 
@@ -292,10 +480,20 @@ class LatencyProcessor(FrameProcessor):
         elif self._stage == "stt":
             if isinstance(frame, TranscriptionFrame) and frame.finalized:
                 if self._state.audio_input_time is not None:
+                    asr_ms = (now - self._state.audio_input_time) * 1000
                     await self._send(
                         "asr-latency-ms",
-                        (now - self._state.audio_input_time) * 1000,
+                        asr_ms,
                     )
+                    VOICE_ASR_LATENCY_MS.observe(asr_ms)
+                    VOICE_TURNS_TOTAL.inc()
+                # WER: comparar transcrição com referência (quando disponível via RTVI)
+                if jiwer is not None and frame.text:
+                    ref = getattr(frame, "_wer_reference", None)
+                    if ref:
+                        wer = jiwer.wer(ref, frame.text)
+                        VOICE_STT_WER.set(wer)
+                        await self._send("stt-wer", wer * 100)
                 self._state.start_turn(now)
 
         elif self._stage == "llm":
@@ -305,9 +503,11 @@ class LatencyProcessor(FrameProcessor):
             ):
                 self._state.llm_first_token_time = now
                 if self._state.transcription_time is not None:
+                    llm_ms = (now - self._state.transcription_time) * 1000
                     await self._send(
-                        "llm-latency-ms", (now - self._state.transcription_time) * 1000
+                        "llm-latency-ms", llm_ms
                     )
+                    VOICE_LLM_LATENCY_MS.observe(llm_ms)
 
         elif self._stage == "tts":
             if (
@@ -322,19 +522,28 @@ class LatencyProcessor(FrameProcessor):
             ):
                 self._state.first_audio_time = now
                 if self._state.tts_start_time is not None:
+                    tts_ms = (now - self._state.tts_start_time) * 1000
                     await self._send(
-                        "tts-latency-ms", (now - self._state.tts_start_time) * 1000
+                        "tts-latency-ms",
+                        tts_ms,
                     )
+                    VOICE_TTS_LATENCY_MS.observe(tts_ms)
                 if self._state.llm_first_token_time is not None:
                     await self._send(
                         "llm-to-audio-ms",
                         (now - self._state.llm_first_token_time) * 1000,
                     )
                 if self._state.transcription_time is not None:
+                    e2e_ms = (now - self._state.transcription_time) * 1000
                     await self._send(
                         "e2e-backend-latency-ms",
-                        (now - self._state.transcription_time) * 1000,
+                        e2e_ms,
                     )
+                    VOICE_E2E_LATENCY_MS.observe(e2e_ms)
+                # MOS estimado (heurística simplificada baseada em latência TTS)
+                mos = _estimate_mos(tts_ms)
+                VOICE_TTS_MOS.set(mos)
+                await self._send("tts-mos-estimado", mos)
 
         await self.push_frame(frame, direction)
 
@@ -348,6 +557,15 @@ class LatencyProcessor(FrameProcessor):
                     "turn_id": self._state.turn_id,
                 }
             )
+
+
+@app.get("/metrics")
+async def metrics():
+    """Exposição de métricas Prometheus para coleta externa."""
+    return PlainTextResponse(
+        content=generate_latest().decode("utf-8"),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get("/health")
