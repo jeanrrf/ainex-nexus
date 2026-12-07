@@ -832,12 +832,22 @@ async def rtv_signal(payload: SignalRequest):
 
     task = asyncio.create_task(_run_voice_pipeline(transport, api_key))
     _webrtc_tasks.add(task)
-_webrtc_tasks_by_pc[pc_id] = task
+    _webrtc_tasks_by_pc[pc_id] = task
 
-    def _voice_task_finished(done: asyncio.Task[None]) -> None:
+    def _voice_task_finished(done: asyncio.Future[None]) -> None:
         _webrtc_tasks.discard(done)
         if _webrtc_tasks_by_pc.get(pc_id) is done:
             _webrtc_tasks_by_pc.pop(pc_id, None)
+        if not done.cancelled():
+            error = done.exception()
+            if error is not None:
+                done.get_loop().call_exception_handler(
+                    {
+                        "message": "Voice pipeline task failed",
+                        "exception": error,
+                        "task": done,
+                    }
+                )
 
     task.add_done_callback(_voice_task_finished)
 
