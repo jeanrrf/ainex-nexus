@@ -19,7 +19,42 @@
 
 ---
 
-## 2. Como rodar o BACKEND (sem erros)
+## 2. Como rodar o APP COMPLETO (automatizado)
+
+A forma mais simples é usar o script de automação `scripts/run_app.py`, que sobe backend, frontend e Tauri em um único comando, gerencia variáveis de ambiente e encerra tudo limpo com Ctrl+C.
+
+### Execução automatizada (recomendado)
+
+No terminal integrado do VS Code:
+
+```powershell
+# Defina a chave NVIDIA (obrigatória para LLM/TTS)
+$env:NVIDIA_API_KEY = "sua-chave-aqui"
+
+# Rode o app completo
+python scripts/run_app.py
+```
+
+O script faz:
+1. Valida `NVIDIA_API_KEY` e `AINEX_DEV=1`
+2. Adiciona MinGW ao PATH (build Rust/Tauri)
+3. Inicia o Vite dev server (frontend, porta 5173 com hot reload)
+4. Inicia o Tauri (janela GUI + backend Python na porta 7860)
+5. Repassa `NVIDIA_API_KEY` para o backend automaticamente
+6. Encerra todos os processos ao pressionar Ctrl+C
+
+### Alternativa: script npm
+
+A partir do diretório do frontend:
+
+```powershell
+cd desktop/ainex-local
+npm run app
+```
+
+---
+
+## 3. Como rodar o BACKEND isolado (sem erros)
 
 O backend é o FastAPI + Pipecat em `core/ainex-core/src/ainex_core/bot.py`, vinculado em `127.0.0.1:7860`.
 
