@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND_DIR = ROOT / "core" / "ainex-core"
 FRONTEND_DIR = ROOT / "desktop" / "ainex-local"
 TAURI_DIR = FRONTEND_DIR / "src-tauri"
+ENV_FILE = ROOT / ".env"
 
 # Caminhos dos interpretadores
 VENV_PYTHON = BACKEND_DIR / ".venv" / "Scripts" / "python.exe"
@@ -44,8 +45,32 @@ MINGW_BIN = (
 processes: list[subprocess.Popen] = []
 
 
-def log(msg: str) -> None:
-    print(f"[ainex-run] {msg}", flush=True)
+def load_env() -> None:
+    """Carrega variáveis do arquivo .env (se existir) no ambiente do processo.
+
+    O arquivo .env é lido uma vez e as variáveis ficam disponíveis para
+    todo o ciclo de vida do script e processos filhos (Vite, Tauri, Python).
+    """
+    if not ENV_FILE.exists():
+        log(f"Arquivo .env não encontrado em {ENV_FILE}")
+        log("   Copie .env.example para .env e preencha sua NVIDIA_API_KEY")
+        return
+
+    loaded = 0
+    with open(ENV_FILE, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+                loaded += 1
+    log(f"{loaded} variável(ões) carregada(s) de .env")
 
 
 def check_env() -> None:
@@ -136,6 +161,7 @@ def shutdown(signum=None, frame=None) -> None:
 
 
 def main() -> None:
+    load_env()
     check_env()
     ensure_path()
 

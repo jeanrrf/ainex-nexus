@@ -28,20 +28,26 @@ A forma mais simples é usar o script de automação `scripts/run_app.py`, que s
 No terminal integrado do VS Code:
 
 ```powershell
-# Defina a chave NVIDIA (obrigatória para LLM/TTS)
-$env:NVIDIA_API_KEY = "sua-chave-aqui"
+# 1. Copie o exemplo de variáveis de ambiente (na primeira vez apenas)
+copy .env.example .env
 
-# Rode o app completo
+# 2. Edite .env e cole sua NVIDIA_API_KEY uma única vez
+#    O arquivo fica salvo e é lido automaticamente nas próximas vezes
+
+# 3. Rode o app completo
 python scripts/run_app.py
 ```
 
 O script faz:
-1. Valida `NVIDIA_API_KEY` e `AINEX_DEV=1`
-2. Adiciona MinGW ao PATH (build Rust/Tauri)
-3. Inicia o Vite dev server (frontend, porta 5173 com hot reload)
-4. Inicia o Tauri (janela GUI + backend Python na porta 7860)
-5. Repassa `NVIDIA_API_KEY` para o backend automaticamente
-6. Encerra todos os processos ao pressionar Ctrl+C
+1. **Carrega variáveis de `.env`** (incluindo `NVIDIA_API_KEY`, `AINEX_DEV`, etc.)
+2. Valida que `NVIDIA_API_KEY` está definida
+3. Adiciona MinGW ao PATH (build Rust/Tauri)
+4. Inicia o Vite dev server (frontend, porta 5173 com hot reload)
+5. Inicia o Tauri (janela GUI + backend Python na porta 7860)
+6. Repassa `NVIDIA_API_KEY` para o backend automaticamente
+7. Encerra todos os processos ao pressionar Ctrl+C
+
+> **Nota:** O arquivo `.env` está no `.gitignore` e **nunca será commitado**. Sua chave NVIDIA fica segura localmente.
 
 ### Alternativa: script npm
 
