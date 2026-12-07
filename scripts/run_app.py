@@ -39,6 +39,9 @@ VENV_DIR = BACKEND_DIR / ".venv"
 VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
 VENV_PIP = VENV_DIR / "Scripts" / "pip.exe"
 
+# Python atual (qualquer um que o usuário usar para rodar este script)
+CURRENT_PYTHON = sys.executable
+
 # ── Comandos do sistema ──────────────────────────────────────────────────────
 NPM_CMD = "npm.cmd" if os.name == "nt" else "npm"
 CARGO_CMD = "cargo.exe" if os.name == "nt" else "cargo"
@@ -119,7 +122,7 @@ def ensure_venv() -> bool:
     warn("Venv não encontrado. Tentando criar automaticamente...")
     try:
         subprocess.run(
-            [sys.executable, "-m", "venv", str(VENV_DIR)],
+            [CURRENT_PYTHON, "-m", "venv", str(VENV_DIR)],
             check=True,
             capture_output=True,
             text=True,
