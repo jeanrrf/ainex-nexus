@@ -3,13 +3,13 @@
 AINEX NEXUS — Executor Autônomo e Inteligente
 
 Faz tudo sozinho:
-  1. Carrega variáveis de .env (NVIDIA_API_KEY, AINEX_DEV, PYTHON_PATH, etc.)
+  1. Carrega variáveis de .env (NVIDIA_API_KEY, AINEX_DEV, etc.)
   2. Detecta e ativa o venv Python automaticamente
   3. Verifica e instala dependências Python ausentes
   4. Verifica node_modules e roda npm install se necessário
   5. Verifica toolchain Rust/MinGW
-  6. Inicia Vite dev server (frontend, porta 5173, hot reload)
-  7. Inicia Tauri + backend Python (porta 7860, janela GUI)
+  6. Mata processos órfãos nas portas 5173 e 7860
+  7. Inicia Tauri (que gerencia Vite via beforeDevCommand + backend Python)
   8. Repassa NVIDIA_API_KEY para o backend automaticamente
   9. Encerra tudo limpo com Ctrl+C
 
@@ -41,18 +41,20 @@ VENV_PIP = VENV_DIR / "Scripts" / "pip.exe"
 # ── Comandos do sistema ──────────────────────────────────────────────────────
 NPM_CMD = "npm.cmd" if os.name == "nt" else "npm"
 CARGO_CMD = "cargo.exe" if os.name == "nt" else "cargo"
-RUSTC_CMD = "rustc.exe" if os.name == "nt" else "rustc"
 
 # ── MinGW (toolchain GNU do Rust no Windows) ─────────────────────────────────
-MINGW_BIN = (
+# Tenta vários caminhos possíveis do MinGW instalado via WinGet
+MINGW_CANDIDATES = [
     Path(os.environ.get("LOCALAPPDATA", ""))
     / "Microsoft"
     / "WinGet"
     / "Packages"
     / "BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe"
     / "mingw64"
-    / "bin"
-)
+    / "bin",
+    Path("C:/msys64/mingw64/bin"),
+    Path("C:/mingw64/bin"),
+]
 
 processes: list[subprocess.Popen] = []
 
@@ -188,8 +190,17 @@ def ensure_node_modules() -> bool:
 
 # ── 4. Rust / MinGW / Tauri ──────────────────────────────────────────────────
 
-def ensure_rust_toolchain() -> bool:
-    """Verifica se Rust/Cargo estão disponíveis."""
+def find_mingw() -> Path | None:
+    """Busca o MinGW em vários caminhos possíveis."""
+    for candidate in MINGW_CANDIDATES:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def ensure_rust_and_mingw() -> bool:
+    """Verifica Rust/Cargo e adiciona MinGW ao PATH."""
+    # Verifica Rust/Cargo
     try:
         result = subprocess.run(
             [CARGO_CMD, "--version"],
@@ -199,59 +210,60 @@ def ensure_rust_toolchain() -> bool:
         )
         if result.returncode == 0:
             success(f"Rust/Cargo disponível: {result.stdout.strip()}")
-            return True
+        else:
+            error("Rust/Cargo não respondeu corretamente.")
+            return False
     except FileNotFoundError:
-        pass
+        error("Rust/Cargo não encontrado. Instale o Rust primeiro.")
+        return False
 
-    error("Rust/Cargo não encontrado. Instale o Rust primeiro.")
-    return False
-
-
-def ensure_mingw() -> None:
-    """Adiciona MinGW ao PATH se existir."""
-    if os.name != "nt":
-        return
-    if MINGW_BIN.exists():
-        mingw_str = str(MINGW_BIN)
+    # Adiciona MinGW ao PATH
+    mingw = find_mingw()
+    if mingw:
+        mingw_str = str(mingw)
         if mingw_str not in os.environ["PATH"]:
             os.environ["PATH"] = mingw_str + os.pathsep + os.environ["PATH"]
-            success(f"MinGW adicionado ao PATH: {MINGW_BIN}")
+            success(f"MinGW adicionado ao PATH: {mingw}")
     else:
-        warn("MinGW não encontrado no caminho esperado (build Tauri pode falhar)")
+        warn("MinGW não encontrado. O build Tauri pode falhar sem ele.")
+
+    return True
 
 
-# ── 5. Verificação de portas já em uso ────────────────────────────────────────
+# ── 5. Limpeza de processos órfãos ───────────────────────────────────────────
 
 
-def port_in_use(port: int) -> bool:
-    import socket
-
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        return s.connect_ex(("127.0.0.1", port)) == 0
+def kill_process_on_port(port: int) -> None:
+    """Mata qualquer processo escutando na porta especificada (Windows)."""
+    if os.name != "nt":
+        return
+    try:
+        result = subprocess.run(
+            ["netstat", "-ano", "-p", "TCP"],
+            capture_output=True,
+            text=True,
+        )
+        for line in result.stdout.splitlines():
+            if f":{port} " in line or f":{port}\t" in line:
+                parts = line.split()
+                if len(parts) >= 5:
+                    pid = parts[-1]
+                    if pid.isdigit() and pid != str(os.getpid()):
+                        log(f"Encerrando processo órfão na porta {port} (PID {pid})...", "WARN")
+                        subprocess.run(
+                            ["taskkill", "/PID", pid, "/F"],
+                            capture_output=True,
+                            text=True,
+                        )
+    except Exception as exc:
+        warn(f"Não foi possível verificar porta {port}: {exc}")
 
 
 # ── 6. Inicialização dos processos ───────────────────────────────────────────
 
 
-def start_vite() -> subprocess.Popen:
-    """Inicia o Vite dev server."""
-    log("Iniciando Vite dev server (porta 5173, hot reload)...")
-    env = os.environ.copy()
-    proc = subprocess.Popen(
-        [NPM_CMD, "run", "dev"],
-        cwd=str(FRONTEND_DIR),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-    processes.append(proc)
-    return proc
-
-
 def start_tauri() -> subprocess.Popen:
-    """Inicia o Tauri (que sobe o backend Python automaticamente)."""
+    """Inicia o Tauri (que sobe Vite via beforeDevCommand + backend Python)."""
     log("Iniciando Tauri (janela GUI + backend na porta 7860)...")
     env = os.environ.copy()
     env["AINEX_DEV"] = "1"
@@ -330,44 +342,32 @@ def main() -> None:
         error("Falha no node_modules. Abortando.")
         sys.exit(1)
 
-    # 5. Verifica Rust/Cargo
-    if not ensure_rust_toolchain():
+    # 5. Verifica Rust/Cargo e MinGW
+    if not ensure_rust_and_mingw():
         error("Rust/Cargo não disponível. Abortando.")
         sys.exit(1)
 
-    # 6. Garante MinGW no PATH
-    ensure_mingw()
+    # 6. Mata processos órfãos nas portas
+    kill_process_on_port(5173)
+    kill_process_on_port(7860)
+    time.sleep(1)
 
-    # 7. Verifica portas
-    if port_in_use(5173):
-        warn("Porta 5173 já em uso. Vite pode já estar rodando.")
-    if port_in_use(7860):
-        warn("Porta 7860 já em uso. Backend pode já estar rodando.")
-
-    # 8. Inicia Vite
-    vite_proc = start_vite()
-    time.sleep(3)
-
-    # 9. Inicia Tauri
+    # 7. Inicia Tauri (gerencia Vite via beforeDevCommand + backend Python)
     tauri_proc = start_tauri()
 
     print("=" * 60)
     print("  AINEX NEXUS rodando!")
-    print("  Frontend (Vite):   http://localhost:5173")
-    print("  Backend (FastAPI): http://127.0.0.1:7860")
+    print("  Frontend (Vite via Tauri):   http://localhost:5173")
+    print("  Backend (FastAPI):           http://127.0.0.1:7860")
     print("  Pressione Ctrl+C para encerrar tudo.")
     print("=" * 60)
 
-    # Stream de saída em threads não-bloqueantes
-    threading.Thread(target=stream_output, args=(vite_proc, "vite"), daemon=True).start()
+    # Stream de saída em thread não-bloqueante
     threading.Thread(target=stream_output, args=(tauri_proc, "tauri"), daemon=True).start()
 
-    # Loop principal
+    # Loop principal: monitora se o Tauri morreu
     try:
         while True:
-            if vite_proc.poll() is not None:
-                error("Vite encerrou inesperadamente.")
-                break
             if tauri_proc.poll() is not None:
                 error("Tauri encerrou inesperadamente.")
                 break
