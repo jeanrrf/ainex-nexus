@@ -2,7 +2,7 @@ use std::fs::{create_dir_all, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
@@ -63,18 +63,26 @@ fn find_project_root() -> Option<PathBuf> {
 
 fn resolve_python(project_root: &Path) -> PathBuf {
   #[cfg(target_os = "windows")]
-  let venv_python = project_root.join(".venv").join("Scripts").join("python.exe");
+  let candidates = [
+    project_root.join("core").join("ainex-core").join(".venv").join("Scripts").join("python.exe"),
+    project_root.join(".venv").join("Scripts").join("python.exe"),
+  ];
   #[cfg(not(target_os = "windows"))]
-  let venv_python = project_root.join(".venv").join("bin").join("python");
+  let candidates = [
+    project_root.join("core").join("ainex-core").join(".venv").join("bin").join("python"),
+    project_root.join(".venv").join("bin").join("python"),
+  ];
 
-  if venv_python.exists() {
-    return venv_python;
+  for candidate in candidates {
+    if candidate.exists() {
+      return candidate;
+    }
   }
   PathBuf::from("python")
 }
 
 fn fetch_backend_health(token: Option<&str>) -> Option<serde_json::Value> {
-  let addr: SocketAddr = "127.0.0.1:7860".parse().ok()?;
+  let addr: SocketAddr = "127.0.0.1:7860".parse::<SocketAddr>().ok()?;
   let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
   let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
   let auth = token.map(|value| format!("X-Ainex-Session: {value}\r\n")).unwrap_or_default();
@@ -83,8 +91,14 @@ fn fetch_backend_health(token: Option<&str>) -> Option<serde_json::Value> {
 
   let mut response = String::new();
   stream.read_to_string(&mut response).ok()?;
+  let status_line = response.lines().next().unwrap_or("");
+  let is_ok = status_line.contains(" 200 ");
   let body = response.split("\r\n\r\n").nth(1)?;
-  serde_json::from_str(body.trim()).ok()
+  if is_ok {
+    serde_json::from_str(body.trim()).ok()
+  } else {
+    None
+  }
 }
 
 fn backend_http_request(token: &str, request: BackendRequest) -> Result<BackendResponse, String> {
@@ -95,7 +109,7 @@ fn backend_http_request(token: &str, request: BackendRequest) -> Result<BackendR
     return Err("rota ou método não permitido".to_string());
   }
   let body = request.body.unwrap_or_default();
-  let addr: SocketAddr = "127.0.0.1:7860".parse().map_err(|err| err.to_string())?;
+  let addr: SocketAddr = "127.0.0.1:7860".parse::<SocketAddr>().map_err(|err| err.to_string())?;
   let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
     .map_err(|err| format!("backend indisponível: {err}"))?;
   stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|err| err.to_string())?;
@@ -221,10 +235,10 @@ pub fn run() {
           let _ = child.kill();
           let _ = child.wait();
         }
-      };
+      }
       if let Ok(mut token) = state.session_token.lock() {
         *token = None;
-      }
+      };
     }
   });
 }
