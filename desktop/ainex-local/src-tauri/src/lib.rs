@@ -11,21 +11,10 @@ use tauri::{command, generate_context, AppHandle, Manager, RunEvent, State};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
-use std::os::windows::io::AsRawHandle;
-
-#[cfg(target_os = "windows")]
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-#[cfg(target_os = "windows")]
-use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-};
 
 struct BackendState {
   child: Mutex<Option<Child>>,
   session_token: Mutex<Option<String>>,
-  #[cfg(target_os = "windows")]
-  job_handle: Mutex<Option<isize>>, // HANDLE as isize for Send + Sync
 }
 
 #[derive(Debug, Deserialize)]
@@ -240,46 +229,7 @@ fn health_status(token: Option<&str>) -> serde_json::Value {
   health_payload(fetch_backend_health(token))
 }
 
-#[cfg(target_os = "windows")]
-fn create_job_object() -> Result<isize, String> {
-    let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
-    if job.is_null() {
-        return Err("Falha ao criar Job Object".to_string());
-    }
-
-    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-
-    let result = unsafe {
-        SetInformationJobObject(
-            job,
-            windows::Win32::System::JobObjects::JobObjectExtendedLimitInformation,
-            &info as *const _ as *const std::ffi::c_void,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-    };
-
-    if result == 0 {
-        unsafe { CloseHandle(job) };
-        return Err("Falha ao configurar Job Object".to_string());
-    }
-
-    Ok(job as isize)
-}
-
-#[cfg(target_os = "windows")]
-fn assign_process_to_job(job: isize, process_handle: isize) -> Result<(), String> {
-    let result = unsafe { AssignProcessToJobObject(job as HANDLE, process_handle as HANDLE) };
-    if result == 0 {
-        return Err("Falha ao atribuir processo ao Job Object".to_string());
-    }
-    Ok(())
-}
-
-fn terminate_backend(
-    child: &mut Option<Child>,
-    #[cfg(target_os = "windows")] job_handle: &mut Option<isize>,
-) -> Result<(), String> {
+fn terminate_backend(child: &mut Option<Child>) -> Result<(), String> {
     if let Some(process) = child.as_mut() {
         match process
             .try_wait()
@@ -298,13 +248,6 @@ fn terminate_backend(
         *child = None;
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(job) = job_handle.take() {
-            unsafe { CloseHandle(job as HANDLE) };
-        }
-    }
-
     Ok(())
 }
 
@@ -312,34 +255,19 @@ fn wait_for_backend(
     child: &mut Option<Child>,
     token: &str,
     log_path: &Path,
-    #[cfg(target_os = "windows")] job_handle: &mut Option<HANDLE>,
 ) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         match fetch_backend_health(Some(token)) {
             HealthProbe::Healthy(_) => return Ok(()),
             HealthProbe::HttpError(status) => {
-                #[cfg(target_os = "windows")]
-                {
-                    terminate_backend(child, job_handle)?;
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    terminate_backend(child)?;
-                }
+                terminate_backend(child)?;
                 return Err(format!(
                     "A porta 7860 respondeu com HTTP {status}, mas não aceitou a sessão deste Tauri. Pode haver uma instância antiga ou outro serviço ocupando a porta. Feche a instância anterior e tente novamente."
                 ));
             }
             HealthProbe::InvalidResponse(detail) => {
-                #[cfg(target_os = "windows")]
-                {
-                    terminate_backend(child, job_handle)?;
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    terminate_backend(child)?;
-                }
+                terminate_backend(child)?;
                 return Err(format!("Resposta inválida do backend: {detail}"));
             }
             HealthProbe::Unavailable(_) => {
@@ -354,14 +282,7 @@ fn wait_for_backend(
                         }
                         Ok(None) => {}
                         Err(err) => {
-                            #[cfg(target_os = "windows")]
-                            {
-                                terminate_backend(child, job_handle)?;
-                            }
-                            #[cfg(not(target_os = "windows"))]
-                            {
-                                terminate_backend(child)?;
-                            }
+                            terminate_backend(child)?;
                             return Err(format!("falha ao verificar o processo Python: {err}"));
                         }
                     }
@@ -370,14 +291,7 @@ fn wait_for_backend(
         }
 
         if Instant::now() >= deadline {
-            #[cfg(target_os = "windows")]
-            {
-                terminate_backend(child, job_handle)?;
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                terminate_backend(child)?;
-            }
+            terminate_backend(child)?;
             return Err(format!(
                 "Tempo esgotado aguardando o backend em 127.0.0.1:7860. Consulte o log: {}",
                 log_path.display()
@@ -458,8 +372,7 @@ fn start_backend_process(app: AppHandle) -> Result<String, String> {
           .join("backend.log");
         #[cfg(target_os = "windows")]
         {
-            let mut job_guard = state.job_handle.lock().map_err(|e| e.to_string())?;
-            let startup_result = wait_for_backend(&mut child_guard, token, &log_path, &mut job_guard);
+            let startup_result = wait_for_backend(&mut child_guard, token, &log_path);
             if startup_result.is_err() {
                 *state.session_token.lock().map_err(|err| err.to_string())? = None;
             }
@@ -553,26 +466,13 @@ fn start_backend_process(app: AppHandle) -> Result<String, String> {
     )
   })?;
 
-  #[cfg(target_os = "windows")]
-  {
-    let mut job_guard = state.job_handle.lock().map_err(|e| e.to_string())?;
-    let job = create_job_object()?;
-    let process_handle = child.as_raw_handle() as HANDLE;
-    assign_process_to_job(job, process_handle)?;
-    *job_guard = Some(job);
-  }
-
   *child_guard = Some(child);
   *state.session_token.lock().map_err(|err| err.to_string())? = Some(token.clone());
   #[cfg(target_os = "windows")]
   {
-      let mut job_guard = state.job_handle.lock().map_err(|e| e.to_string())?;
-      let startup_result = wait_for_backend(&mut child_guard, &token, &log_dir.join("backend.log"), &mut job_guard);
+      let startup_result = wait_for_backend(&mut child_guard, &token, &log_dir.join("backend.log"));
       if startup_result.is_err() {
           *state.session_token.lock().map_err(|err| err.to_string())? = None;
-          if let Some(job) = job_guard.take() {
-              unsafe { CloseHandle(job) };
-          }
       }
       startup_result?;
   }
@@ -598,15 +498,7 @@ async fn start_backend(app: AppHandle) -> Result<String, String> {
 async fn stop_backend(state: State<'_, BackendState>) -> Result<String, String> {
   let mut child_guard = state.child.lock().map_err(|e| e.to_string())?;
   let was_running = child_guard.is_some();
-  #[cfg(target_os = "windows")]
-  {
-    let mut job_guard = state.job_handle.lock().map_err(|e| e.to_string())?;
-    terminate_backend(&mut child_guard, &mut job_guard)?;
-  }
-  #[cfg(not(target_os = "windows"))]
-  {
-    terminate_backend(&mut child_guard)?;
-  }
+  terminate_backend(&mut child_guard)?;
   *state.session_token.lock().map_err(|err| err.to_string())? = None;
   if was_running {
     Ok("backend encerrado com sucesso".to_string())
@@ -645,8 +537,6 @@ pub fn run() {
     .manage(BackendState {
       child: Mutex::new(None),
       session_token: Mutex::new(None),
-      #[cfg(target_os = "windows")]
-      job_handle: Mutex::new(None),
     })
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -674,14 +564,6 @@ pub fn run() {
         if let Some(mut child) = guard.take() {
           let _ = child.kill();
           let _ = child.wait();
-        }
-      }
-      #[cfg(target_os = "windows")]
-      {
-        if let Ok(mut job_guard) = state.job_handle.lock() {
-          if let Some(job) = job_guard.take() {
-            unsafe { CloseHandle(job) };
-          }
         }
       }
       if let Ok(mut token) = state.session_token.lock() {

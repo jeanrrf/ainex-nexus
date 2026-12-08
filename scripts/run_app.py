@@ -238,7 +238,11 @@ def ensure_rust_and_mingw() -> bool:
 
 
 def _get_pids_on_port(port: int) -> list[str]:
-    """Retorna os PIDs de processos escutando na porta especificada (Windows)."""
+    """Retorna os PIDs de processos escutando na porta especificada (Windows).
+
+    Apenas conexões em estado LISTENING são consideradas; conexões em
+    TIME_WAIT, ESTABLISHED etc. (PID 0) são ignoradas.
+    """
     pids: list[str] = []
     try:
         result = subprocess.run(
@@ -247,12 +251,18 @@ def _get_pids_on_port(port: int) -> list[str]:
             text=True,
         )
         for line in result.stdout.splitlines():
-            if f":{port} " in line or f":{port}\t" in line:
-                parts = line.split()
-                if len(parts) >= 5:
-                    pid = parts[-1]
-                    if pid.isdigit() and pid != str(os.getpid()):
-                        pids.append(pid)
+            if f":{port} " not in line and f":{port}\t" not in line:
+                continue
+            parts = line.split()
+            if len(parts) < 5:
+                continue
+            state = parts[3]
+            pid = parts[-1]
+            if state.upper() != "LISTENING":
+                continue
+            if not pid.isdigit() or pid == "0" or pid == str(os.getpid()):
+                continue
+            pids.append(pid)
     except Exception as exc:
         warn(f"Não foi possível verificar porta {port}: {exc}")
     return pids

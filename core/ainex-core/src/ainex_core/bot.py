@@ -1106,7 +1106,6 @@ async def _run_voice_pipeline(transport, api_key: str) -> None:
             model=NEMOTRON_MODEL,
             temperature=0.6,
             max_tokens=256,
-            extra={"chat_template_kwargs": {"enable_thinking": False}},
         ),
     )
     tts = NvidiaTTSService(
