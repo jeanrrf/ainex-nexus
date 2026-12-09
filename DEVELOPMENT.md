@@ -14,7 +14,7 @@
 | `core/ainex-core/` | Pacote Python, API, voz, memória, governança e testes. |
 | `desktop/ainex-local/` | Interface React e host desktop Tauri. |
 | `docs/` | Arquitetura atual e relatórios de missões relevantes. |
-| `scripts/` | Rotina reproduzível de qualidade. |
+| `scripts/` | Rotina reproduzível de qualidade: `audit.mjs` (quality gate), `validate_governance.py` (isolamento da governança) e `voice_metrics.py` (métricas de voz). |
 
 ## Preparar o ambiente
 
@@ -42,7 +42,7 @@ O passo a passo detalhado está em `RUNBOOK_EXECUCAO.md`. Resumo:
 cd E:\ainex-nexus\core\ainex-core
 $env:AINEX_DEV = "1"
 $env:PYTHONPATH = "src"
-.venv\Scripts\python.exe -m uvicorn ainex_core.bot:app --host 127.0.0.1 --port 7860
+python -m ainex_core.bot --server
 ```
 
 Verifique: `curl -s http://127.0.0.1:7860/health` → deve retornar `"status":"ok"`.
@@ -75,6 +75,14 @@ Na raiz, `node scripts/quality.mjs` executa Ruff lint/formato, pytest, compileal
 cd desktop/ainex-local/src-tauri
 cargo check --locked
 ```
+
+Scripts de automação adicionais:
+
+| Script | Finalidade |
+|---|---|
+| `scripts/audit.mjs` | Quality gate completo (Ruff, pytest, compileall, tsc, vite build, cargo check). |
+| `scripts/validate_governance.py` | Valida isolamento da governança (passa 100%). |
+| `scripts/voice_metrics.py` | Coleta métricas do Flight Recorder e Prometheus. |
 
 Não há teste humano automatizado de microfone ou de conversa ao vivo; esse comportamento requer validação do proprietário com as credenciais e dispositivos locais.
 

@@ -4,7 +4,7 @@ Este documento descreve o código executado no desktop atual. Os relatórios de 
 
 ## Visão geral
 
-AINEX NEXUS é um aplicativo desktop Windows com interface React/TypeScript empacotada por Tauri 2. O desktop inicia um backend Python local, que oferece HTTP e sinalização WebRTC. Pipecat mantém a conversa por voz, usando NVIDIA como provedora prioritária de ASR, LLM e TTS. SQLite é o único armazenamento do Memory Core.
+AINEX NEXUS é um aplicativo desktop Windows com interface React/TypeScript empacotada por Tauri 2. O desktop inicia um backend Python local, que oferece HTTP e sinalização WebRTC. Pipecat mantém a conversa por voz. O STT padrão é o Whisper small offline (faster-whisper), sem necessidade de chave de API; NVIDIA Parakeet está disponível como fallback via variável `AINEX_STT_PROVIDER=nvidia`. LLM (Nemotron) e TTS (Magpie) usam NVIDIA. SQLite é o único armazenamento do Memory Core.
 
 ```mermaid
 flowchart LR
@@ -56,7 +56,7 @@ No desktop, `start_backend` procura a raiz do projeto, valida o Python antes de 
 
 1. O usuário inicia uma sessão pelo frontend e concede acesso ao microfone no sistema.
 2. O frontend negocia WebRTC pelo endpoint `/rtvi/signal`.
-3. Pipecat envia áudio à NVIDIA para transcrição (Parakeet), resposta (Nemotron) e voz (Magpie).
+3. Pipecat transcreve o áudio localmente via Whisper small (faster-whisper, offline) ou via NVIDIA Parakeet se `AINEX_STT_PROVIDER=nvidia`. A resposta é gerada pela NVIDIA Nemotron e a voz pela NVIDIA Magpie.
 4. O Memory Core pesquisa contexto local aprovado antes da inferência.
 5. RTVI e níveis de áudio alimentam a interface neural e o estado da sessão.
 

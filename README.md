@@ -6,7 +6,7 @@ Assistente pessoal para Windows com interface desktop Tauri/React, conversa por 
 
 - **Desktop:** Tauri 2, React 18, TypeScript, Vite, Tailwind e Three.js em `desktop/ainex-local/`.
 - **Backend:** FastAPI e Pipecat em `core/ainex-core/`.
-- **Voz:** SmallWebRTC/RTVI, NVIDIA Parakeet (ASR), Nemotron (LLM) e Magpie (TTS).
+- **Voz:** SmallWebRTC/RTVI, Whisper small offline (ASR padrão, faster-whisper), NVIDIA Parakeet como fallback (ASR), Nemotron (LLM) e Magpie (TTS).
 - **Memória:** SQLite WAL + FTS5 local.
 - **Governança:** permissões, aprovações de uso único, auditoria e registry allow-listed. O runtime ainda não é invocado pela conversa do modelo.
 
