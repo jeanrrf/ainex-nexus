@@ -86,11 +86,21 @@ export const memoryApi = {
 };
 
 export const chatApi = {
-  text: (body: { text: string }) =>
-    request<{ text: string; audio_base64?: string; language: string }>(
-      "/chat/text",
-      { method: "POST", body: JSON.stringify(body) },
-    ),
+  text: (body: {
+    text: string;
+    tts?: boolean;
+  }) =>
+    request<{
+      text: string;
+      audio_base64?: string | null;
+      language: string;
+      llm_ms?: number;
+      tts_ms?: number | null;
+      total_ms?: number;
+    }>("/chat/text", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 export const healthApi = {

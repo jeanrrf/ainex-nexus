@@ -13,8 +13,6 @@ import {
   X,
   Activity,
   Database,
-  Volume2,
-  PhoneOff,
 } from 'lucide-react';
 import NeuralOrb from './components/NeuralOrb';
 import DrawerMenu, { type NavTab } from './components/DrawerMenu';
@@ -26,7 +24,7 @@ import {
   type MemoryStats,
   type HealthStatus,
 } from './lib/api';
-import { AinexWebRTC, type AudioLevels, type LatencyMetrics, type OrbState } from './lib/webrtc';
+import { speechService, type LatencyMetrics, sendTextToBackend } from './lib/speech';
 
 type ChatMessage = {
   id: string;
@@ -50,8 +48,6 @@ function stopTtsAudioMonitor(monitor: TtsAudioMonitor | null) {
   void monitor.context.close().catch(() => {});
 }
 
-const STORAGE_INPUT_KEY = 'ainex_audio_input';
-const STORAGE_OUTPUT_KEY = 'ainex_audio_output';
 const STORAGE_CHAT_MESSAGES_KEY = 'ainex_chat_messages';
 const STORAGE_LATENCY_KEY = 'ainex_voice_latency';
 
@@ -64,7 +60,7 @@ function loadStoredValue<T>(key: string, fallback: T): T {
   }
 }
 
-const stateLabels: Record<OrbState, string> = {
+const stateLabels: Record<'idle' | 'listening' | 'processing' | 'speaking' | 'error', string> = {
   idle: 'Pronta para ouvir',
   listening: 'Ouvindo...',
   processing: 'Processando...',
@@ -80,19 +76,18 @@ export default function App() {
   const [health, setHealth] = useState<Partial<HealthStatus> | null>(null);
   const [backendStarted, setBackendStarted] = useState(false);
   const [backendStarting, setBackendStarting] = useState(false);
-  const [orbState, setOrbState] = useState<OrbState>('idle');
-  const [audioLevels, setAudioLevels] = useState<AudioLevels>({ input: 0, output: 0 });
-  const [voiceSessionActive, setVoiceSessionActive] = useState(false);
-  const [microphoneMuted, setMicrophoneMuted] = useState(false);
+  const [orbState, setOrbState] = useState<'idle' | 'listening' | 'processing' | 'speaking' | 'error'>('idle');
+  const [audioLevels, setAudioLevels] = useState({ input: 0, output: 0 });
+  const [dictationActive, setDictationActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Chat & Voice state
+  // Chat state
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadStoredValue(STORAGE_CHAT_MESSAGES_KEY, []));
   const [textInput, setTextInput] = useState('');
+  const [ttsEnabled, setTtsEnabled] = useState(true);
   const [latency, setLatency] = useState<LatencyMetrics>(() => loadStoredValue(STORAGE_LATENCY_KEY, {}));
   const [latencyUpdatedAt, setLatencyUpdatedAt] = useState<number | null>(null);
-  const [rtviEvents, setRtviEvents] = useState<string[]>([]);
 
   // Memory state
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
@@ -103,17 +98,6 @@ export default function App() {
   const [backupName, setBackupName] = useState('data/backups/ainex_backup.db');
   const [memFeedback, setMemFeedback] = useState<string | null>(null);
 
-  // Audio devices
-  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedInput, setSelectedInput] = useState<string>(
-    () => localStorage.getItem(STORAGE_INPUT_KEY) ?? '',
-  );
-  const [selectedOutput, setSelectedOutput] = useState<string>(
-    () => localStorage.getItem(STORAGE_OUTPUT_KEY) ?? '',
-  );
-
-  const webrtcRef = useRef<AinexWebRTC | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAudioMonitorRef = useRef<TtsAudioMonitor | null>(null);
   const backendStartingRef = useRef(false);
@@ -185,21 +169,9 @@ export default function App() {
     }
   }, []);
 
-  const refreshDevices = useCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    try {
-      const devs = await navigator.mediaDevices.enumerateDevices();
-      setInputDevices(devs.filter((d) => d.kind === 'audioinput'));
-      setOutputDevices(devs.filter((d) => d.kind === 'audiooutput'));
-    } catch {
-      // Ignora caso WebView restrinja antes da permissão
-    }
-  }, []);
-
   useEffect(() => {
     startBackend();
-    refreshDevices();
-  }, [startBackend, refreshDevices]);
+  }, [startBackend]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -207,17 +179,6 @@ export default function App() {
     }, 5000);
     return () => clearInterval(interval);
   }, [checkHealth]);
-
-  useEffect(() => {
-    if (orbState !== 'processing' || !voiceSessionActive) return;
-    const timeout = window.setTimeout(() => {
-      if (webrtcRef.current?.isConnected() && webrtcRef.current.getState() === 'processing') {
-        setError('A resposta de voz demorou além do esperado. A sessão continua ativa; tente falar novamente ou encerre e reconecte.');
-        setOrbState('listening');
-      }
-    }, 20000);
-    return () => window.clearTimeout(timeout);
-  }, [orbState, voiceSessionActive]);
 
   useEffect(() => {
     if (health?.status === 'ok') {
@@ -235,7 +196,7 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      webrtcRef.current?.disconnect();
+      speechService.stop();
       ttsAudioRef.current?.pause();
       stopTtsAudioMonitor(ttsAudioMonitorRef.current);
       ttsAudioMonitorRef.current = null;
@@ -245,7 +206,6 @@ export default function App() {
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
     setPanelOpen(tab !== 'home');
-    if (tab === 'settings') refreshDevices();
     if (tab === 'memory') loadMemories();
   };
 
@@ -261,77 +221,72 @@ export default function App() {
     ]);
   }, []);
 
-  const handleStartVoice = async () => {
+  const handleStartDictation = async () => {
     if (health?.status !== 'ok') {
       setError('Backend offline. Aguarde ou inicie o backend.');
       return;
     }
-    try {
-      setError(null);
-      const client = new AinexWebRTC();
-      webrtcRef.current = client;
-
-      client.onStateChange((state) => setOrbState(state));
-      client.onAudioLevel(setAudioLevels);
-      client.onTranscript((text, final, role) => {
-        if (final && text.trim()) pushMessage(role, text.trim());
-      });
-      client.onLatency((m) => {
-        setLatency((prev) => ({ ...prev, ...m }));
-        setLatencyUpdatedAt(Date.now());
-      });
-      client.onEvent((ev) => setRtviEvents((prev) => [ev, ...prev].slice(0, 15)));
-      client.onError((errMsg) => {
-        setOrbState('error');
-        setError(errMsg);
-        setVoiceSessionActive(false);
-        setMicrophoneMuted(false);
-      });
-      client.onDisconnected(() => {
-        setVoiceSessionActive(false);
-        setMicrophoneMuted(false);
-        setOrbState('idle');
-        setAudioLevels({ input: 0, output: 0 });
-      });
-
-      await client.connect({
-        inputDeviceId: selectedInput || undefined,
-        outputDeviceId: selectedOutput || undefined,
-      });
-      setVoiceSessionActive(true);
-      setMicrophoneMuted(false);
-      refreshDevices();
-    } catch (err) {
-      setOrbState('error');
-      setError(err instanceof Error ? err.message : 'Erro ao iniciar sessão de voz');
-      setVoiceSessionActive(false);
-    }
-  };
-
-  const handleStopVoice = async () => {
-    if (webrtcRef.current) {
-      await webrtcRef.current.disconnect();
-      webrtcRef.current = null;
-    }
-    setOrbState('idle');
-    setVoiceSessionActive(false);
-    setMicrophoneMuted(false);
-    setAudioLevels({ input: 0, output: 0 });
-  };
-
-  const handleToggleMicrophone = () => {
-    if (!voiceSessionActive) {
-      void handleStartVoice();
+    if (!speechService.isAvailable()) {
+      setError('Reconhecimento de fala não disponível neste navegador.');
       return;
     }
-    const nextMuted = !microphoneMuted;
     try {
-      webrtcRef.current?.setMicrophoneMuted(nextMuted);
-      setMicrophoneMuted(nextMuted);
-      setRtviEvents((events) => [`microphone-${nextMuted ? 'muted' : 'unmuted'}`, ...events].slice(0, 15));
+      setError(null);
+      speechService.on({
+        onResult: async (transcript, isFinal) => {
+          if (!isFinal || !transcript.trim()) return;
+          setOrbState('processing');
+          pushMessage('user', transcript.trim());
+          try {
+            const res = await sendTextToBackend(transcript.trim(), ttsEnabled);
+            pushMessage('assistant', res.text);
+            if (res.llm_ms != null || res.tts_ms != null || res.total_ms != null) {
+              setLatency((prev: LatencyMetrics) => ({
+                ...prev,
+                llmMs: res.llm_ms ?? prev.llmMs,
+                ttsMs: res.tts_ms ?? prev.ttsMs,
+                e2eMs: res.total_ms ?? prev.e2eMs,
+              }));
+              setLatencyUpdatedAt(Date.now());
+            }
+            if (res.audio_base64) {
+              playBase64Audio(res.audio_base64);
+            } else {
+              setOrbState('idle');
+            }
+          } catch (err) {
+            setOrbState('error');
+            setError(err instanceof Error ? err.message : 'Erro ao processar mensagem ditada');
+          } finally {
+            setOrbState('idle');
+          }
+        },
+        onError: (errMsg) => {
+          setOrbState('error');
+          setError(errMsg);
+          setDictationActive(false);
+        },
+        onStart: () => {
+          setOrbState('listening');
+          setDictationActive(true);
+        },
+        onEnd: () => {
+          setDictationActive(false);
+          if (orbState !== 'error') setOrbState('idle');
+        },
+      });
+      await speechService.start('pt-BR');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível alterar o microfone.');
+      setOrbState('error');
+      setError(err instanceof Error ? err.message : 'Erro ao iniciar ditado');
+      setDictationActive(false);
     }
+  };
+
+  const handleStopDictation = async () => {
+    speechService.stop();
+    setDictationActive(false);
+    setOrbState('idle');
   };
 
   const playBase64Audio = (b64: string) => {
@@ -411,8 +366,17 @@ export default function App() {
     setError(null);
 
     try {
-      const res = await chatApi.text({ text: trimmed });
+      const res = await chatApi.text({ text: trimmed, tts: ttsEnabled });
       pushMessage('assistant', res.text);
+      if (res.llm_ms != null || res.tts_ms != null || res.total_ms != null) {
+        setLatency((prev) => ({
+          ...prev,
+          llmMs: res.llm_ms ?? prev.llmMs,
+          ttsMs: res.tts_ms ?? prev.ttsMs,
+          e2eMs: res.total_ms ?? prev.e2eMs,
+        }));
+        setLatencyUpdatedAt(Date.now());
+      }
       if (res.audio_base64) {
         playBase64Audio(res.audio_base64);
       } else {
@@ -552,45 +516,26 @@ export default function App() {
         </div>
       </div>
 
-      {/* Bottom microphone & waveform bar */}
+      {/* Bottom ditation bar */}
       <div className="fixed inset-x-0 bottom-0 z-30 flex min-h-20 items-center justify-between gap-3 border-t border-white/10 bg-slate-950/75 px-4 py-3 shadow-[0_-18px_50px_rgba(2,6,23,0.5)] backdrop-blur-xl sm:px-6">
         <div className="hidden min-w-0 items-center gap-3 sm:flex">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${voiceSessionActive ? 'bg-emerald-400 animate-pulse' : isOnline ? 'bg-slate-500' : 'bg-red-500'}`} />
+          <span className={`h-2 w-2 shrink-0 rounded-full ${dictationActive ? 'bg-emerald-400 animate-pulse' : isOnline ? 'bg-slate-500' : 'bg-red-500'}`} />
           <div className="min-w-0">
             <div className="truncate text-sm font-medium text-slate-100">{stateLabels[orbState]}</div>
-            <div className="text-[11px] text-slate-400">{microphoneMuted ? 'Microfone silenciado' : voiceSessionActive ? 'Conversa ativa' : 'Fale naturalmente com a AINEX'}</div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2" aria-label={microphoneMuted ? 'Entrada de áudio silenciada' : 'Áudio de entrada'} title={microphoneMuted ? 'Microfone silenciado' : 'Áudio de entrada'}>
-          <Mic className={`h-4 w-4 ${microphoneMuted ? 'text-amber-300' : 'text-cyan-300'}`} />
-          <div className="flex h-7 items-center gap-1">
-            {[0.35, 0.65, 0.9, 0.55, 0.8, 0.4].map((weight, index) => (
-              <span key={`input-${index}`} className={`w-1 rounded-full transition-all duration-100 ${microphoneMuted ? 'bg-amber-400/40' : 'bg-cyan-400/70'}`} style={{height:`${Math.max(3, (3 + audioLevels.input * 24) * weight)}px`}} />
-            ))}
+            <div className="text-[11px] text-slate-400">{dictationActive ? 'Ditando...' : 'Digite ou dite sua mensagem'}</div>
           </div>
         </div>
 
         <button
-          onClick={handleToggleMicrophone}
-          disabled={!isOnline && !voiceSessionActive}
-          aria-label={microphoneMuted ? 'Ativar microfone' : voiceSessionActive ? 'Silenciar microfone' : 'Iniciar conversa por voz'}
-          aria-pressed={microphoneMuted}
-          title={microphoneMuted ? 'Ativar microfone' : voiceSessionActive ? 'Silenciar microfone' : 'Iniciar conversa por voz'}
-          className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium shadow-md transition duration-150 hover:-translate-y-0.5 hover:scale-105 hover:shadow-lg active:translate-y-0 active:scale-95 ${microphoneMuted ? 'border-amber-300 bg-amber-400/20 text-amber-100 shadow-amber-400/20 hover:bg-amber-300/30 hover:shadow-amber-300/40' : 'border-cyan-300/80 bg-cyan-400/20 text-cyan-50 shadow-cyan-400/20 hover:border-cyan-200 hover:bg-cyan-300/35 hover:shadow-cyan-300/50'} disabled:opacity-40`}
+          onClick={dictationActive ? handleStopDictation : handleStartDictation}
+          disabled={!isOnline}
+          aria-label={dictationActive ? 'Parar ditado' : 'Iniciar ditado por voz'}
+          title={dictationActive ? 'Parar ditado' : 'Iniciar ditado por voz'}
+          className={`flex shrink-0 items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium shadow-md transition duration-150 hover:-translate-y-0.5 hover:scale-105 hover:shadow-lg active:translate-y-0 active:scale-95 ${dictationActive ? 'border-red-300 bg-red-500/20 text-red-100 shadow-red-500/20 hover:border-red-200 hover:bg-red-500/40 hover:shadow-red-500/50' : 'border-cyan-300/80 bg-cyan-400/20 text-cyan-50 shadow-cyan-400/20 hover:border-cyan-200 hover:bg-cyan-300/35 hover:shadow-cyan-300/50'} disabled:opacity-40`}
         >
-          {microphoneMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          <span className="hidden sm:inline">{microphoneMuted ? 'Ativar mic' : voiceSessionActive ? 'Silenciar' : 'Conversar'}</span>
+          {dictationActive ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          <span className="hidden sm:inline">{dictationActive ? 'Parar' : 'Ditar'}</span>
         </button>
-
-        <div className="flex items-center gap-2" aria-label="Áudio de saída" title="Áudio de saída">
-          <div className="flex h-7 items-center gap-1">
-            {[0.4, 0.8, 0.55, 0.9, 0.65, 0.35].map((weight, index) => (
-              <span key={`output-${index}`} className="w-1 rounded-full bg-cyan-400/70 transition-all duration-100" style={{height:`${Math.max(3, (3 + audioLevels.output * 24) * weight)}px`}} />
-            ))}
-          </div>
-          <Volume2 className="h-4 w-4 text-cyan-300" />
-        </div>
 
         <div className="flex items-center gap-2">
           <button
@@ -605,9 +550,9 @@ export default function App() {
           >
             Memória ({memStats?.total ?? memories.length})
           </button>
-          {voiceSessionActive && (
-            <button onClick={handleStopVoice} aria-label="Encerrar conversa" title="Encerrar conversa" className="flex items-center gap-2 rounded-full border border-red-300/70 bg-red-500/20 px-3 py-2 text-xs text-red-100 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-red-200 hover:bg-red-500/40 hover:shadow-[0_4px_18px_rgba(248,113,113,0.3)] active:scale-95">
-              <PhoneOff className="h-4 w-4" /><span className="hidden sm:inline">Encerrar</span>
+          {dictationActive && (
+            <button onClick={handleStopDictation} aria-label="Encerrar ditado" title="Encerrar ditado" className="flex items-center gap-2 rounded-full border border-red-300/70 bg-red-500/20 px-3 py-2 text-xs text-red-100 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-red-200 hover:bg-red-500/40 hover:shadow-[0_4px_18px_rgba(248,113,113,0.3)] active:scale-95">
+              <MicOff className="h-4 w-4" /><span className="hidden sm:inline">Encerrar</span>
             </button>
           )}
         </div>
@@ -650,21 +595,15 @@ export default function App() {
               <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 text-blue-400" /> Latência RTVI
+                    <Activity className="w-3.5 h-3.5 text-blue-400" /> Latência
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    {voiceSessionActive
-                      ? latencyUpdatedAt
-                        ? `Atualizado ${new Date(latencyUpdatedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
-                        : 'Aguardando métricas'
-                      : 'WebRTC inativo'}
+                    {latencyUpdatedAt
+                      ? `Atualizado ${new Date(latencyUpdatedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                      : 'Aguardando métricas'}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-2 text-center text-xs">
-                  <div className="p-1.5 rounded bg-slate-800/70">
-                    <div className="text-[10px] text-slate-400">ASR</div>
-                    <div className="font-mono text-blue-300">{latency.asrMs ? `${latency.asrMs}ms` : '—'}</div>
-                  </div>
+                <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className="p-1.5 rounded bg-slate-800/70">
                     <div className="text-[10px] text-slate-400">LLM</div>
                     <div className="font-mono text-purple-300">{latency.llmMs ? `${latency.llmMs}ms` : '—'}</div>
@@ -674,7 +613,7 @@ export default function App() {
                     <div className="font-mono text-emerald-300">{latency.ttsMs ? `${latency.ttsMs}ms` : '—'}</div>
                   </div>
                   <div className="p-1.5 rounded bg-slate-800/70">
-                    <div className="text-[10px] text-slate-400">Fim→voz</div>
+                    <div className="text-[10px] text-slate-400">Total</div>
                     <div className="font-mono text-amber-300">{latency.e2eMs ? `${latency.e2eMs}ms` : '—'}</div>
                   </div>
                 </div>
@@ -705,6 +644,17 @@ export default function App() {
                 )}
               </div>
 
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300 hover:text-white select-none transition">
+                  <input
+                    type="checkbox"
+                    checked={ttsEnabled}
+                    onChange={(e) => setTtsEnabled(e.target.checked)}
+                    className="rounded bg-slate-800 border border-slate-600 text-blue-600 focus:ring-blue-500 h-3 w-3"
+                  />
+                  <span>TTS (voz)</span>
+                </label>
+              </div>
               <form onSubmit={handleSendText} className="flex gap-2">
                 <input
                   type="text"
@@ -724,16 +674,6 @@ export default function App() {
                 </button>
               </form>
 
-              {rtviEvents.length > 0 && (
-                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                  <div className="text-[11px] font-semibold text-slate-400 mb-1">Eventos RTVI recentes</div>
-                  <div className="text-[11px] font-mono text-slate-500 space-y-0.5 max-h-20 overflow-y-auto">
-                    {rtviEvents.map((ev, i) => (
-                      <div key={i}>{ev}</div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -943,55 +883,6 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-slate-200 flex items-center gap-1.5">
-                    <Volume2 className="w-4 h-4 text-blue-400" /> Dispositivos de Áudio
-                  </span>
-                  <button
-                    onClick={refreshDevices}
-                    className="text-xs text-blue-400 hover:underline"
-                  >
-                    Atualizar
-                  </button>
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Microfone</label>
-                  <select
-                    value={selectedInput}
-                    onChange={(e) => {
-                      setSelectedInput(e.target.value);
-                      localStorage.setItem(STORAGE_INPUT_KEY, e.target.value);
-                    }}
-                    className="w-full rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-2 text-xs text-slate-100"
-                  >
-                    <option value="">Padrão do sistema</option>
-                    {inputDevices.map((d) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || `Microfone (${d.deviceId.slice(0, 8)})`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Saída de Áudio</label>
-                  <select
-                    value={selectedOutput}
-                    onChange={(e) => {
-                      setSelectedOutput(e.target.value);
-                      localStorage.setItem(STORAGE_OUTPUT_KEY, e.target.value);
-                    }}
-                    className="w-full rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-2 text-xs text-slate-100"
-                  >
-                    <option value="">Padrão do sistema</option>
-                    {outputDevices.map((d) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || `Saída (${d.deviceId.slice(0, 8)})`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
             </div>
           )}
 
@@ -1002,17 +893,17 @@ export default function App() {
                 <div className="text-sm font-semibold text-white">AINEX NEXUS v0.1.0</div>
                 <p className="text-slate-400">
                   Assistente pessoal autônoma local-first com Tauri 2.0, React + Three.js, FastAPI,
-                  Pipecat SmallWebRTC e Memory Core SQLite (WAL + FTS5).
+                  Web Speech API (pt-BR) e Memory Core SQLite (WAL + FTS5).
                 </p>
               </div>
               <div className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5">
                 <div className="font-semibold text-slate-200 mb-1">Pipeline & Modelos Ativos</div>
                 <div>Idioma: <span className="text-blue-300">{health?.language ?? 'pt-BR'}</span></div>
-                <div>ASR: <span className="text-blue-300">{health?.asr ?? 'Parakeet 1.1B RNNT Multilingual'}</span></div>
+                <div>STT: <span className="text-blue-300">Web Speech API (pt-BR)</span></div>
                 <div>LLM: <span className="text-blue-300">{health?.llm ?? 'nvidia/nemotron-3.5-super-vl-120b-a12b'}</span></div>
                 <div>TTS: <span className="text-blue-300">{health?.tts ?? 'Magpie TTS Multilingual'}</span></div>
                 <div>Voz: <span className="text-blue-300">{health?.voice ?? 'Magpie-Multilingual.PT-BR.Isabela'}</span></div>
-                <div>Transporte: <span className="text-blue-300">{health?.transport ?? 'WebRTC'}</span></div>
+                <div>Transporte: <span className="text-blue-300">HTTP (Tauri invoke)</span></div>
               </div>
             </div>
           )}
