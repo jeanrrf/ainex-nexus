@@ -91,9 +91,9 @@ cd desktop/ainex-local
 npm run tauri dev
 ```
 
-`start_backend.py` só deve ser usado para depuração isolada com `AINEX_SESSION_TOKEN` definido; essa sessão não se conecta ao Tauri. O fluxo operacional integrado é iniciado pela interface desktop.
+`start_backend.py` pode ser usado para depuração isolada sem tokens de sessão. O fluxo operacional integrado é iniciado pela interface desktop.
 
-O serviço gerenciado pelo Tauri escuta em `127.0.0.1:7860`. Health check autenticado: comando `health_check` da interface.
+O serviço local escuta em `127.0.0.1:7860`. O health check não exige autenticação.
 
 ### Encerrar
 
