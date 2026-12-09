@@ -55,17 +55,17 @@ Cada fase só pode avançar quando seus critérios de saída estiverem registrad
 
 **Saída:** voz aprovada por métricas e por validação humana; ou decisão formal de pivotar STT/TTS para a borda.
 
-## Fase 1 — Segurança loopback
+## Fase 1 — Serviço local sem autenticação artificial
 
-- `[x]` Gerar token aleatório por lançamento no Tauri.
-- `[x]` Injetar token e `PYTHONUNBUFFERED` no backend.
-- `[x]` (Removido) Exigir `X-Ainex-Session` no FastAPI — AINEX é pessoal e local; o backend não usa tokens de sessão.
-- `[x]` Encaminhar chamadas da UI pela ponte autenticada do Tauri.
-- `[x]` Gravar stdout/stderr no diretório de logs da aplicação.
-- `[~]` Associar o backend a Windows Job Object.
-- `[ ]` Testar token ausente, inválido, expirado e backend impostor.
+- `[x]` Remover geração e armazenamento de token de sessão no Tauri.
+- `[x]` Remover exigência de token no FastAPI e no launcher independente.
+- `[x]` Remover challenge-response, nonce e HMAC para chamadas locais.
+- `[x]` Remover rate limit por sessão/IP que podia interromper o uso pessoal.
+- `[x]` Encaminhar chamadas da UI pela ponte local do Tauri, sem credenciais de sessão.
+- `[x]` Manter o backend vinculado a `127.0.0.1` e rejeitar origens externas.
+- `[ ]` Validar inicialização, health check, memória e chat na máquina do usuário.
 
-**Saída:** nenhum processo local sem o token consegue acessar a API.
+**Saída:** AINEX funciona localmente sem login, token de sessão, código de liberação ou desafio de autenticação; a API não fica exposta à rede.
 
 ## Fase 2 — Governança kernel
 
