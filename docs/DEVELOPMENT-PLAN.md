@@ -59,7 +59,7 @@ Cada fase só pode avançar quando seus critérios de saída estiverem registrad
 
 - `[x]` Gerar token aleatório por lançamento no Tauri.
 - `[x]` Injetar token e `PYTHONUNBUFFERED` no backend.
-- `[x]` Exigir `X-Ainex-Session` no FastAPI.
+- `[x]` (Removido) Exigir `X-Ainex-Session` no FastAPI — AINEX é pessoal e local; o backend não usa tokens de sessão.
 - `[x]` Encaminhar chamadas da UI pela ponte autenticada do Tauri.
 - `[x]` Gravar stdout/stderr no diretório de logs da aplicação.
 - `[~]` Associar o backend a Windows Job Object.
