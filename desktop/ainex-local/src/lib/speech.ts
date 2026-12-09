@@ -146,7 +146,7 @@ export const speechService: SpeechService = webSpeech.isAvailable()
 
 export { WebSpeechService, GoogleLiveService };
 
-async function sendTextToBackend(text: string, tts: boolean): Promise<{
+async function sendTextToBackend(text: string, tts: boolean, voice?: string): Promise<{
   text: string;
   audio_base64?: string | null;
   llm_ms?: number;
@@ -157,7 +157,7 @@ async function sendTextToBackend(text: string, tts: boolean): Promise<{
     request: {
       method: 'POST',
       path: '/chat/text',
-      body: JSON.stringify({ text, tts }),
+      body: JSON.stringify({ text, tts, voice }),
     },
   });
   if (res.status < 200 || res.status >= 300) {

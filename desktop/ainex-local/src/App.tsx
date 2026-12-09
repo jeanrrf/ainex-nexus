@@ -51,6 +51,15 @@ function stopTtsAudioMonitor(monitor: TtsAudioMonitor | null) {
 const STORAGE_CHAT_MESSAGES_KEY = 'ainex_chat_messages';
 const STORAGE_LATENCY_KEY = 'ainex_voice_latency';
 
+const MAGPIE_DEFAULT_VOICE = 'Magpie-Multilingual.PT-BR.Isabela';
+
+const TTS_VOICES: { value: string; label: string }[] = [
+  { value: 'Magpie-Multilingual.PT-BR.Isabela', label: 'Isabela (pt-BR)' },
+  { value: 'Magpie-Multilingual.PT-BR.Ana', label: 'Ana (pt-BR)' },
+  { value: 'Magpie-Multilingual.PT-BR.Carlos', label: 'Carlos (pt-BR)' },
+  { value: 'Magpie-Multilingual.PT-BR.Daniel', label: 'Daniel (pt-BR)' },
+];
+
 function loadStoredValue<T>(key: string, fallback: T): T {
   try {
     const value = localStorage.getItem(key);
@@ -86,6 +95,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadStoredValue(STORAGE_CHAT_MESSAGES_KEY, []));
   const [textInput, setTextInput] = useState('');
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [ttsVoice, setTtsVoice] = useState<string>(MAGPIE_DEFAULT_VOICE);
   const [latency, setLatency] = useState<LatencyMetrics>(() => loadStoredValue(STORAGE_LATENCY_KEY, {}));
   const [latencyUpdatedAt, setLatencyUpdatedAt] = useState<number | null>(null);
 
@@ -238,7 +248,7 @@ export default function App() {
           setOrbState('processing');
           pushMessage('user', transcript.trim());
           try {
-            const res = await sendTextToBackend(transcript.trim(), ttsEnabled);
+            const res = await sendTextToBackend(transcript.trim(), ttsEnabled, ttsVoice);
             pushMessage('assistant', res.text);
             if (res.llm_ms != null || res.tts_ms != null || res.total_ms != null) {
               setLatency((prev: LatencyMetrics) => ({
@@ -366,7 +376,7 @@ export default function App() {
     setError(null);
 
     try {
-      const res = await chatApi.text({ text: trimmed, tts: ttsEnabled });
+      const res = await chatApi.text({ text: trimmed, tts: ttsEnabled, voice: ttsVoice });
       pushMessage('assistant', res.text);
       if (res.llm_ms != null || res.tts_ms != null || res.total_ms != null) {
         setLatency((prev) => ({
@@ -852,6 +862,20 @@ export default function App() {
                     : health.provider_configured
                       ? 'Configurada'
                       : 'Ausente'}
+                </div>
+                <div className="mt-3 flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-400">Voz TTS</span>
+                  <select
+                    value={ttsVoice}
+                    onChange={(e) => setTtsVoice(e.target.value)}
+                    className="rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {TTS_VOICES.map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 {health?.detail && (
                   <p className="text-xs leading-relaxed text-amber-300/90">{health.detail}</p>

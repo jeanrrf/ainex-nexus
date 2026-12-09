@@ -89,6 +89,7 @@ export const chatApi = {
   text: (body: {
     text: string;
     tts?: boolean;
+    voice?: string;
   }) =>
     request<{
       text: string;

@@ -240,7 +240,7 @@ def _get_llm_client():
     return _llm_client
 
 
-def _generate_tts_audio_sync(text: str, api_key: str) -> str | None:
+def _generate_tts_audio_sync(text: str, api_key: str, voice_name: str = MAGPIE_VOICE_ID) -> str | None:
     """Gera áudio TTS via NVIDIA Magpie e retorna base64 (WAV) ou None."""
     import riva.client
     import riva.client.proto.riva_audio_pb2 as raudio
@@ -259,7 +259,7 @@ def _generate_tts_audio_sync(text: str, api_key: str) -> str | None:
 
         response = tts_service.synthesize(
             text=text,
-            voice_name=MAGPIE_VOICE_ID,
+            voice_name=voice_name,
             language_code="pt-BR",
             encoding=raudio.AudioEncoding.LINEAR_PCM,
             sample_rate_hz=24000,
@@ -293,6 +293,7 @@ async def _generate_tts_audio(text: str, api_key: str) -> str | None:
 class TextChatRequest(BaseModel):
     text: str = Field(..., max_length=4000)
     tts: bool = Field(default=True, description="Se true, gera áudio TTS da resposta.")
+    voice: str = Field(default=MAGPIE_VOICE_ID, description="ID da voz TTS a ser usada.")
 
 
 @app.post("/chat/text")
@@ -338,7 +339,7 @@ async def chat_text(payload: TextChatRequest):
                 {"role": "user", "content": user_text},
             ],
             temperature=0.6,
-            max_tokens=256,
+            max_tokens=128,
         )
         reply_text = completion.choices[0].message.content or ""
     except Exception as exc:
@@ -353,7 +354,7 @@ async def chat_text(payload: TextChatRequest):
     audio_base64: str | None = None
     if payload.tts:
         t0_tts = time.monotonic()
-        audio_base64 = await _generate_tts_audio(reply_text, api_key)
+        audio_base64 = await _generate_tts_audio(reply_text, api_key, payload.voice)
         tts_ms = (time.monotonic() - t0_tts) * 1000
 
     total_ms = (time.monotonic() - t0_total) * 1000
