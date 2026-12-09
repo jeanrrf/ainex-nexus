@@ -22,14 +22,13 @@ import sys
 import time
 import uuid
 import wave
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import riva.client
-import riva.client.proto.riva_audio_pb2 as raudio
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Counter, Gauge, Histogram, generate_latest
@@ -881,6 +880,9 @@ def _get_llm_client():
 
 def _generate_tts_audio_sync(text: str, api_key: str) -> str | None:
     """Gera áudio TTS via NVIDIA Magpie e retorna base64 (WAV) ou None."""
+    import riva.client
+    import riva.client.proto.riva_audio_pb2 as raudio
+
     try:
         auth = riva.client.Auth(
             None,
@@ -1009,12 +1011,14 @@ class SignalRequest(BaseModel):
     sdp: str
     type: str  # "offer" | "answer"
     pc_id: str | None = None
+    turn_id: str | None = None
 
 
 class SignalResponse(BaseModel):
     sdp: str
     type: str
     pc_id: str
+    turn_id: str | None = None
 
 
 @app.post("/rtvi/signal", response_model=SignalResponse)
@@ -1083,7 +1087,12 @@ async def rtv_signal(payload: SignalRequest):
 
     task.add_done_callback(_voice_task_finished)
 
-    return SignalResponse(sdp=answer["sdp"], type=answer["type"], pc_id=pc_id)
+    return SignalResponse(
+        sdp=answer["sdp"],
+        type=answer["type"],
+        pc_id=pc_id,
+        turn_id=payload.turn_id,
+    )
 
 
 async def _run_voice_pipeline(transport, api_key: str) -> None:
