@@ -9,13 +9,11 @@ from ainex_core.bot import app
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("AINEX_SESSION_TOKEN", "test-session-token")
+def client():
     with TestClient(
         app,
         base_url="http://127.0.0.1:7860",
         client=("127.0.0.1", 50000),
-        headers={"X-Ainex-Session": "test-session-token"},
     ) as c:
         yield c
 
@@ -81,6 +79,15 @@ def test_memories_crud_and_search(client: TestClient):
         headers={"Origin": "http://localhost:5173"},
     )
     assert del_res.status_code in (200, 204)
+
+
+def test_local_mutations_need_no_session_token(client: TestClient):
+    res = client.post(
+        "/memories",
+        json={"category": "personal", "content": "Acesso local sem token"},
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert res.status_code == 201
 
 
 def test_reject_external_origin(client: TestClient):
