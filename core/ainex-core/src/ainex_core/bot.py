@@ -388,7 +388,192 @@ TOOLS_SCHEMA = [
                 },
             },
         },
-    }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "memory.read",
+            "description": "Lê uma memória específica pelo seu ID.",
+            "parameters": {
+                "type": "object",
+                "required": ["memory_id"],
+                "additionalProperties": False,
+                "properties": {
+                    "memory_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "ID da memória a ser lida.",
+                    }
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "memory.create",
+            "description": "Cria uma nova memória no Memory Core. Requer aprovação do usuário.",
+            "parameters": {
+                "type": "object",
+                "required": ["content"],
+                "additionalProperties": False,
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000,
+                        "description": "Conteúdo da memória.",
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": ["personal", "project", "episodic", "operational"],
+                        "description": "Categoria da memória.",
+                        "default": "personal",
+                    },
+                    "scope": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "Escopo da memória.",
+                        "default": "global",
+                    },
+                    "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "Origem da informação.",
+                        "default": "user",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "memory.update",
+            "description": "Atualiza campos de uma memória existente pelo seu ID. Requer aprovação do usuário.",
+            "parameters": {
+                "type": "object",
+                "required": ["memory_id"],
+                "additionalProperties": False,
+                "properties": {
+                    "memory_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "ID da memória a ser atualizada.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000,
+                        "description": "Novo conteúdo da memória.",
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": ["personal", "project", "episodic", "operational"],
+                        "description": "Nova categoria da memória.",
+                    },
+                    "scope": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "Novo escopo da memória.",
+                    },
+                    "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "Nova origem da informação.",
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": ["candidate", "approved", "deprecated", "excluded"],
+                        "description": "Novo estado da memória.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "memory.delete",
+            "description": "Exclui (marca como obsoleta) uma memória pelo seu ID. Requer aprovação do usuário.",
+            "parameters": {
+                "type": "object",
+                "required": ["memory_id"],
+                "additionalProperties": False,
+                "properties": {
+                    "memory_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "ID da memória a ser excluída.",
+                    }
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "system.info",
+            "description": "Retorna informações básicas do sistema e do backend AINEX.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "file.read",
+            "description": "Lê o conteúdo de um arquivo de texto dentro do diretório de dados do AINEX. Requer aprovação do usuário.",
+            "parameters": {
+                "type": "object",
+                "required": ["path"],
+                "additionalProperties": False,
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500,
+                        "description": "Caminho relativo do arquivo dentro do diretório de dados.",
+                    }
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "file.write",
+            "description": "Escreve conteúdo em um arquivo de texto dentro do diretório de dados do AINEX. Requer aprovação do usuário.",
+            "parameters": {
+                "type": "object",
+                "required": ["path", "content"],
+                "additionalProperties": False,
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500,
+                        "description": "Caminho relativo do arquivo dentro do diretório de dados.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "maxLength": 10000,
+                        "description": "Conteúdo a ser escrito no arquivo.",
+                    },
+                },
+            },
+        },
+    },
 ]
 
 
@@ -398,14 +583,35 @@ def _build_system_prompt(memory_context: str | None) -> str:
         "Converse naturalmente em português brasileiro, com respostas claras e "
         "objetivas. Não afirme ter executado ações ou acessado dados que não "
         "recebeu.\n\n"
-        "Você tem acesso à seguinte ferramenta:\n"
+        "Você tem acesso às seguintes ferramentas (chame-as quando o usuário solicitar):\n"
         "- memory.search: pesquisa texto no Memory Core autorizado. "
-        "Use sempre que o usuário perguntar sobre algo que possa estar armazenado na memória "
-        "(ex: 'o que eu disse antes?', 'lembre de', 'minhas anotações', 'conversa anterior')."
+        "Use quando o usuário perguntar sobre algo armazenado na memória "
+        "(ex: 'o que eu disse antes?', 'lembre de', 'minhas anotações', 'conversa anterior').\n"
+        "- memory.read: lê uma memória específica pelo ID.\n"
+        "- memory.create: cria uma nova memória (requer aprovação do usuário).\n"
+        "- memory.update: atualiza uma memória existente (requer aprovação do usuário).\n"
+        "- memory.delete: exclui uma memória pelo ID (requer aprovação do usuário).\n"
+        "- system.info: retorna informações básicas do sistema e do backend.\n"
+        "- file.read: lê o conteúdo de um arquivo no diretório de dados (requer aprovação do usuário).\n"
+        "- file.write: escreve conteúdo em um arquivo no diretório de dados (requer aprovação do usuário).\n\n"
+        "Sempre que uma ferramenta exigir aprovação, informe ao usuário que a ação precisa ser aprovada antes de ser executada."
     )
     if memory_context:
         system_content += "\n\nContexto de memória já recuperado:\n" + memory_context
     return system_content
+
+
+# Mapeia capability_id para (resource, operation) usados pelo AgentRuntime.
+_TOOL_RESOURCE_OPERATION = {
+    "memory.search": ("memory", "search"),
+    "memory.read": ("memory", "read"),
+    "memory.create": ("memory", "create"),
+    "memory.update": ("memory", "update"),
+    "memory.delete": ("memory", "delete"),
+    "system.info": ("system", "info"),
+    "file.read": ("file", "read"),
+    "file.write": ("file", "write"),
+}
 
 
 async def _execute_tool_call(
@@ -423,11 +629,12 @@ async def _execute_tool_call(
         agent_runtime,
     ) = _get_governance()
 
+    resource, operation = _TOOL_RESOURCE_OPERATION.get(tool_name, ("memory", "search"))
     context = ExecutionContext(requester=requester, scope="*")
     result = await agent_runtime.execute(
         capability_id=tool_name,
-        resource="memory",
-        operation="search",
+        resource=resource,
+        operation=operation,
         parameters=tool_arguments,
         context=context,
     )
@@ -599,6 +806,118 @@ async def decide_approval(approval_id: str, payload: ApprovalDecideRequest):
             "decided_by": request.decided_by,
         }
     except ApprovalError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ── Endpoints de gestão de capacidades e permissões ──────────────────────
+class GrantPermissionRequest(BaseModel):
+    subject: str = Field(..., min_length=1, max_length=120, description="Sujeito da permissão.")
+    capability_id: str = Field(..., min_length=1, description="ID da capacidade.")
+    resource: str = Field(..., min_length=1, description="Recurso.")
+    operation: str = Field(..., min_length=1, description="Operação.")
+    scope: str = Field(default="*", max_length=200, description="Escopo.")
+    level: str = Field(default="read", description="Nível de risco: read, reversible, sensitive, destructive.")
+    expires_at: str | None = Field(default=None, description="Expiração ISO 8601 (opcional).")
+
+
+class RevokePermissionRequest(BaseModel):
+    grant_id: str = Field(..., min_length=1, description="ID da concessão a ser revogada.")
+
+
+@app.get("/capabilities")
+async def list_capabilities():
+    """Lista todas as capabilities registradas no AgentRuntime."""
+    _, registry, _, _, _, _ = _get_governance()
+    caps = registry.list()
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "description": c.description,
+            "category": c.category,
+            "resources": c.resources,
+            "operations": c.operations,
+            "risk": c.risk,
+            "requires_approval": c.requires_approval,
+            "timeout_seconds": c.timeout_seconds,
+            "enabled": c.enabled,
+        }
+        for c in caps
+    ]
+
+
+@app.get("/permissions")
+async def list_permissions():
+    """Lista todas as permissões ativas no Governance Store."""
+    store, _, _, _, _, _ = _get_governance()
+    rows = store.execute(
+        "SELECT * FROM permission_grants WHERE enabled = 1 ORDER BY created_at DESC"
+    ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "subject": row["subject"],
+            "capability_id": row["capability_id"],
+            "resource": row["resource"],
+            "operation": row["operation"],
+            "scope": row["scope"],
+            "level": row["level"],
+            "enabled": bool(row["enabled"]),
+            "expires_at": row["expires_at"],
+            "created_at": row["created_at"],
+            "revoked_at": row["revoked_at"],
+        }
+        for row in rows
+    ]
+
+
+@app.post("/permissions/grant")
+async def grant_permission(payload: GrantPermissionRequest):
+    """Concede uma permissão para um sujeito executar uma capability."""
+    _, _, permission_engine, _, _, _ = _get_governance()
+    try:
+        from ..governance.models import RiskLevel
+
+        level = RiskLevel(payload.level.lower())
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Nível de risco inválido: {payload.level}")
+    try:
+        grant = permission_engine.grant(
+            subject=payload.subject,
+            capability_id=payload.capability_id,
+            resource=payload.resource,
+            operation=payload.operation,
+            scope=payload.scope,
+            level=level,
+            expires_at=None,
+        )
+        return {
+            "id": grant.id,
+            "subject": grant.subject,
+            "capability_id": grant.capability_id,
+            "resource": grant.resource,
+            "operation": grant.operation,
+            "scope": grant.scope,
+            "level": grant.level.value,
+            "enabled": grant.enabled,
+            "created_at": grant.created_at.isoformat(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/permissions/revoke")
+async def revoke_permission(payload: RevokePermissionRequest):
+    """Revoga uma permissão pelo seu ID."""
+    _, _, permission_engine, _, _, _ = _get_governance()
+    try:
+        revoked = permission_engine.revoke(payload.grant_id)
+        if not revoked:
+            raise HTTPException(status_code=404, detail="Permissão não encontrada ou já revogada.")
+        return {"revoked": True, "grant_id": payload.grant_id}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

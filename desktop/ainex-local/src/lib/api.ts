@@ -98,7 +98,95 @@ export const chatApi = {
       llm_ms?: number;
       tts_ms?: number | null;
       total_ms?: number;
+      tools_called?: string[] | null;
     }>("/chat/text", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};
+
+export const approvalsApi = {
+  listPending: () =>
+    request<{
+      id: string;
+      execution_id: string;
+      requester: string;
+      capability_id: string;
+      resource: string;
+      operation: string;
+      scope: string;
+      parameters: Record<string, unknown>;
+      created_at: string;
+      expires_at: string;
+    }[]>("/approvals/pending", { method: "GET" }),
+  decide: (approval_id: string, body: { approved: boolean; decided_by: string }) =>
+    request<{
+      id: string;
+      status: string;
+      decided_at: string | null;
+      decided_by: string | null;
+    }>(`/approvals/${encodeURIComponent(approval_id)}/decide`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};
+
+export const capabilitiesApi = {
+  list: () =>
+    request<{
+      id: string;
+      name: string;
+      description: string;
+      category: string;
+      resources: string[];
+      operations: string[];
+      risk: string;
+      requires_approval: boolean;
+      timeout_seconds: number;
+      enabled: boolean;
+    }[]>("/capabilities", { method: "GET" }),
+};
+
+export const permissionsApi = {
+  list: () =>
+    request<{
+      id: string;
+      subject: string;
+      capability_id: string;
+      resource: string;
+      operation: string;
+      scope: string;
+      level: string;
+      enabled: boolean;
+      expires_at: string | null;
+      created_at: string;
+      revoked_at: string | null;
+    }[]>("/permissions", { method: "GET" }),
+  grant: (body: {
+    subject: string;
+    capability_id: string;
+    resource: string;
+    operation: string;
+    scope?: string;
+    level?: string;
+    expires_at?: string | null;
+  }) =>
+    request<{
+      id: string;
+      subject: string;
+      capability_id: string;
+      resource: string;
+      operation: string;
+      scope: string;
+      level: string;
+      enabled: boolean;
+      created_at: string;
+    }>("/permissions/grant", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revoke: (body: { grant_id: string }) =>
+    request<{ revoked: boolean; grant_id: string }>("/permissions/revoke", {
       method: "POST",
       body: JSON.stringify(body),
     }),
