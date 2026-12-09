@@ -82,8 +82,10 @@ const fragmentShader = `
     float radius = length(local);
     float orbMask = 1.0 - smoothstep(0.39, 0.62, radius);
     float ringMask = 1.0 - smoothstep(0.025, 0.15, abs(radius - 0.43));
-    float audioMotion = smoothstep(0.15, 0.85, uAudio);
-    float activity = max(uActivity, audioMotion * 0.35);
+    // Audio RMS chega normalizado entre 0 e 1 pelo analisador WebRTC.
+    // A resposta começa em níveis baixos para não deixar a esfera visualmente inerte.
+    float audioMotion = smoothstep(0.025, 0.42, uAudio);
+    float activity = max(uActivity, audioMotion * 0.52);
 
     float waveA = sin(local.x * 19.0 + local.y * 13.0 + uTime * (0.7 + activity * 1.4));
     float waveB = cos(local.y * 22.0 - local.x * 16.0 - uTime * (0.5 + activity * 1.1));
@@ -94,17 +96,28 @@ const fragmentShader = `
     float mask = uMode > 2.5 ? ringMask : orbMask;
 
     // Preserve the source artwork: animate only its internal light/refraction.
-    float breathing = sin(uTime * (0.72 + activity * 0.35)) * (0.0015 + activity * 0.0015);
-    float radial = smoothstep(0.62, 0.08, radius);
+    float breathing = sin(uTime * (0.72 + activity * 0.35)) * (0.0022 + activity * 0.0028);
+    float radial = 1.0 - smoothstep(0.08, 0.62, radius);
     imageUv += direction * motion * mask * vec2(1.0 / uTextureAspect, 1.0);
     imageUv += normalize(local + vec2(0.0001)) * breathing * radial * vec2(1.0 / uTextureAspect, 1.0);
     float audioRipple = sin(radius * 42.0 - uTime * (2.0 + audioMotion * 5.0)) * audioMotion;
-    imageUv += normalize(local + vec2(0.0001)) * audioRipple * 0.0018 * mask * vec2(1.0 / uTextureAspect, 1.0);
+    imageUv += normalize(local + vec2(0.0001)) * audioRipple * 0.0032 * mask * vec2(1.0 / uTextureAspect, 1.0);
 
     vec4 color = texture2D(uMap, clamp(imageUv, 0.001, 0.999));
     float visualMask = uMode > 2.5 ? ringMask : orbMask;
-    float pulse = 1.0 + (activity * 0.035 + audioMotion * 0.055) * visualMask;
+    float pulse = 1.0 + (activity * 0.045 + audioMotion * 0.085) * visualMask;
     color.rgb *= pulse;
+
+    // Reflexo especular percorre a superfície sem redesenhar a arte original.
+    float angle = atan(local.y, local.x);
+    float lightAngle = uTime * (0.22 + activity * 0.16) + 0.8;
+    float angleDelta = atan(sin(angle - lightAngle), cos(angle - lightAngle));
+    float specular = exp(-pow(angleDelta / 0.34, 2.0) - pow((radius - 0.27) / 0.16, 2.0));
+    float rimPhase = sin(angle * 7.0 - uTime * (1.1 + audioMotion * 2.2));
+    float rim = exp(-pow((radius - 0.405 - rimPhase * 0.006), 2.0) / 0.00042) * visualMask;
+    color.rgb += vec3(0.10, 0.34, 0.62) * specular * visualMask * (0.10 + activity * 0.22 + audioMotion * 0.30);
+    color.rgb += vec3(0.025, 0.22, 0.38) * rim * (0.10 + activity * 0.18 + audioMotion * 0.42);
+
     float innerGlow = pow(max(0.0, 1.0 - radius / 0.58), 2.0) * visualMask;
     color.rgb += vec3(0.035, 0.16, 0.24) * innerGlow * (0.12 + activity * 0.18 + audioMotion * 0.32);
 
