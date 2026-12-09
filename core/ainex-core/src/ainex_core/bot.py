@@ -886,8 +886,8 @@ class WhisperSTTProcessor(FrameProcessor):
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame):
-            self._audio_chunks.append(frame.data)
-            audio_float = self._pcm16_to_float32(frame.data)
+            self._audio_chunks.append(frame.audio)
+            audio_float = self._pcm16_to_float32(frame.audio)
             rms = self._rms(audio_float)
 
             if rms > self._silence_threshold:
