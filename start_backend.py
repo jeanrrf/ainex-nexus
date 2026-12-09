@@ -10,10 +10,6 @@ from ainex_core.bot import app
 
 # Ensure ainex_core is importable when running from project root
 if __name__ == "__main__":
-    if not os.environ.get("AINEX_SESSION_TOKEN"):
-        raise SystemExit(
-            "AINEX_SESSION_TOKEN ausente. Para a sessão integrada, inicie o backend pelo Tauri."
-        )
     uvicorn.run(
         app,
         host="127.0.0.1",
