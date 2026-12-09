@@ -3,43 +3,11 @@ import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 export type OrbState = 'idle' | 'listening' | 'processing' | 'speaking' | 'error';
-export type OrbVisual = 'flow' | 'aqua' | 'wave' | 'halo';
-
-export const ORB_VISUALS: { id: OrbVisual; name: string; description: string; image: string; preview: string }[] = [
-  {
-    id: 'flow',
-    name: 'Fluxo de energia',
-    description: 'Modelo 1 · partículas neon rosa e ciano',
-    image: '/orbs/flow.webp',
-    preview: '/orbs/flow-thumb.webp',
-  },
-  {
-    id: 'aqua',
-    name: 'Esfera ciano',
-    description: 'Modelo 2 · esfera de partículas em 4K',
-    image: '/orbs/aqua.webp',
-    preview: '/orbs/aqua-thumb.webp',
-  },
-  {
-    id: 'wave',
-    name: 'Onda neural',
-    description: 'Modelo 3 · superfície rosa e azul',
-    image: '/orbs/wave.webp',
-    preview: '/orbs/wave-thumb.webp',
-  },
-  {
-    id: 'halo',
-    name: 'Anel de luz',
-    description: 'Modelo 4 · halo violeta e ciano',
-    image: '/orbs/halo.webp',
-    preview: '/orbs/halo-thumb.webp',
-  },
-];
+const ORB_IMAGE = '/orbs/flow.webp';
 
 interface NeuralOrbProps {
   state?: OrbState;
   audioLevel?: number;
-  visual?: OrbVisual;
 }
 
 const STATE_ACTIVITY: Record<OrbState, number> = {
@@ -132,11 +100,10 @@ const fragmentShader = `
   }
 `;
 
-function OrbImage({ visual, state, audioLevel }: { visual: OrbVisual; state: OrbState; audioLevel: number }) {
-  const image = ORB_VISUALS.find((item) => item.id === visual) ?? ORB_VISUALS[0];
-  const texture = useLoader(THREE.TextureLoader, image.image);
+function OrbImage({ state, audioLevel }: { state: OrbState; audioLevel: number }) {
+  const texture = useLoader(THREE.TextureLoader, ORB_IMAGE);
   const { size, camera } = useThree();
-  const mode = visual === 'flow' ? 0 : visual === 'aqua' ? 1 : visual === 'wave' ? 2 : 3;
+  const mode = 0;
   const activity = STATE_ACTIVITY[state];
 
   useEffect(() => {
@@ -193,9 +160,9 @@ function OrbImage({ visual, state, audioLevel }: { visual: OrbVisual; state: Orb
   );
 }
 
-export default function NeuralOrb({ state = 'idle', audioLevel = 0, visual = 'flow' }: NeuralOrbProps) {
+export default function NeuralOrb({ state = 'idle', audioLevel = 0 }: NeuralOrbProps) {
   return (
-      <div className="absolute inset-x-0 top-0 bottom-20 overflow-hidden bg-black" aria-label={`Orb AINEX: ${visual}`}>
+      <div className="absolute inset-x-0 top-0 bottom-20 overflow-hidden bg-black" aria-label="Orb neural AINEX">
       <Canvas
         orthographic
         camera={{ position: [0, 0, 1], left: -1, right: 1, top: 1, bottom: -1, near: 0.1, far: 10 }}
@@ -204,7 +171,7 @@ export default function NeuralOrb({ state = 'idle', audioLevel = 0, visual = 'fl
         style={{ display: 'block', width: '100%', height: '100%' }}
       >
         <Suspense fallback={null}>
-          <OrbImage visual={visual} state={state} audioLevel={audioLevel} />
+          <OrbImage state={state} audioLevel={audioLevel} />
         </Suspense>
       </Canvas>
     </div>
