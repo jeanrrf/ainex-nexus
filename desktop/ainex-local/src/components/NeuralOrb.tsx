@@ -89,16 +89,24 @@ const fragmentShader = `
     float waveB = cos(local.y * 22.0 - local.x * 16.0 - uTime * (0.5 + activity * 1.1));
     float waveC = sin((local.x - local.y) * 31.0 + uTime * 0.65);
     float modeMotion = uMode < 0.5 ? 0.72 : (uMode < 1.5 ? 0.38 : (uMode < 2.5 ? 1.28 : 0.54));
-    float motion = (0.0025 + activity * 0.004 + audioMotion * 0.0015) * modeMotion;
+    float motion = (0.0025 + activity * 0.0045 + audioMotion * 0.004) * modeMotion;
     vec2 direction = vec2(waveA + waveB * 0.55, waveB - waveC * 0.45);
     float mask = uMode > 2.5 ? ringMask : orbMask;
+
+    // Preserve the source artwork: animate only its internal light/refraction.
+    float breathing = sin(uTime * (0.72 + activity * 0.35)) * (0.0015 + activity * 0.0015);
+    float radial = smoothstep(0.62, 0.08, radius);
     imageUv += direction * motion * mask * vec2(1.0 / uTextureAspect, 1.0);
+    imageUv += normalize(local + vec2(0.0001)) * breathing * radial * vec2(1.0 / uTextureAspect, 1.0);
+    float audioRipple = sin(radius * 42.0 - uTime * (2.0 + audioMotion * 5.0)) * audioMotion;
+    imageUv += normalize(local + vec2(0.0001)) * audioRipple * 0.0018 * mask * vec2(1.0 / uTextureAspect, 1.0);
 
     vec4 color = texture2D(uMap, clamp(imageUv, 0.001, 0.999));
-    // Keep audio response local to the orb/ring; subtle pulse only from state activity.
     float visualMask = uMode > 2.5 ? ringMask : orbMask;
-    float pulse = 1.0 + activity * 0.025 * visualMask;
+    float pulse = 1.0 + (activity * 0.035 + audioMotion * 0.055) * visualMask;
     color.rgb *= pulse;
+    float innerGlow = pow(max(0.0, 1.0 - radius / 0.58), 2.0) * visualMask;
+    color.rgb += vec3(0.035, 0.16, 0.24) * innerGlow * (0.12 + activity * 0.18 + audioMotion * 0.32);
 
     if (uMode > 2.5) {
       vec3 haloColor = mix(vec3(0.42, 0.22, 1.0), vec3(0.12, 0.78, 1.0), smoothstep(-0.2, 0.38, local.x));
