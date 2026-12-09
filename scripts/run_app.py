@@ -3,12 +3,12 @@
 AINEX NEXUS — Executor Autônomo e Inteligente
 
 Faz tudo sozinho:
-  1. Carrega variáveis de .env (NVIDIA_API_KEY, AINEX_DEV, etc.)
+  1. Carrega variáveis de .env (NVIDIA_API_KEY, etc.)
   2. Detecta e ativa o venv Python automaticamente
   3. Verifica e instala dependências Python ausentes
   4. Verifica node_modules e roda npm install se necessário
   5. Verifica toolchain Rust/MinGW
-  6. Mata processos órfãos nas portas 5173 e 7860
+  6. Verifica disponibilidade das portas sem encerrar processos externos
   7. Inicia Vite dev server (porta 5173, hot reload)
   8. Inicia Tauri (consome Vite na 5173 + sobe backend Python na 7860)
   9. Repassa NVIDIA_API_KEY para o backend automaticamente
@@ -278,30 +278,18 @@ def _wait_for_port_free(port: int, max_wait_sec: float = 10.0) -> bool:
     return False
 
 
-def kill_process_on_port(port: int, max_retries: int = 3) -> None:
-    """Mata qualquer processo conectado na porta especificada (Windows).
-
-    Tenta encerrar árvores de processos e aguarda a liberação real da porta
-    antes de retornar, evitando erros de "port already in use" ao reiniciar.
-    Faz múltiplas tentativas se a porta continuar ocupada.
-    """
+def ensure_port_available(port: int) -> None:
+    """Interrompe a inicialização se a porta estiver ocupada; nunca encerra terceiros."""
     if os.name != "nt":
         return
-    for attempt in range(1, max_retries + 1):
-        pids = _get_pids_on_port(port)
-        if not pids:
-            return
-        for pid in pids:
-            log(f"Encerrando processo órfão na porta {port} (PID {pid})...", "WARN")
-            subprocess.run(
-                ["taskkill", "/PID", pid, "/T", "/F"],
-                capture_output=True,
-                text=True,
-            )
-        if _wait_for_port_free(port, max_wait_sec=3.0):
-            return
-        warn(f"Tentativa {attempt}/{max_retries}: porta {port} ainda ocupada.")
-    warn(f"Porta {port} ainda ocupada após {max_retries} tentativas de encerramento.")
+    pids = _get_pids_on_port(port)
+    if pids:
+        pid_list = ", ".join(pids)
+        raise RuntimeError(
+            f"A porta {port} já está ocupada pelo(s) PID(s): {pid_list}. "
+            "Feche manualmente o aplicativo correspondente e execute a AINEX novamente. "
+            "Nenhum processo foi encerrado."
+        )
 
 
 # ── 6. Inicialização dos processos ───────────────────────────────────────────
@@ -330,7 +318,6 @@ def _try_start_vite(max_retries: int = 3, retry_delay_sec: float = 3.0) -> subpr
         # Processo morreu, provavelmente porta em uso
         log(f"Vite encerrou na tentativa {attempt}. Aguardando antes de retry...", "WARN")
         _time.sleep(retry_delay_sec)
-        kill_process_on_port(5173)
     return None
 
 
@@ -346,7 +333,6 @@ def start_tauri() -> subprocess.Popen:
     """Inicia o Tauri (que consome Vite na 5173 e sobe o backend Python)."""
     log("Iniciando Tauri (janela GUI + backend na porta 7860)...")
     env = os.environ.copy()
-    env["AINEX_DEV"] = "1"
     env["PYTHONPATH"] = str(BACKEND_DIR / "src")
     if "NVIDIA_API_KEY" in os.environ:
         env["NVIDIA_API_KEY"] = os.environ["NVIDIA_API_KEY"]
@@ -426,18 +412,14 @@ def main() -> None:
     if not ensure_rust_and_mingw():
         error("Rust/Cargo não disponível. Abortando.")
         sys.exit(1)
+    # 6. Verifica disponibilidade das portas sem interferir em outros processos
+    try:
+        ensure_port_available(5173)
+        ensure_port_available(7860)
+    except RuntimeError as exc:
+        error(str(exc))
+        sys.exit(1)
 
-    # 6. Mata processos órfãos nas portas
-    kill_process_on_port(5173)
-    kill_process_on_port(7860)
-    time.sleep(2)
-
-    # Verifica se as portas estão realmente livres antes de prosseguir
-    remaining_5173 = _get_pids_on_port(5173)
-    remaining_7860 = _get_pids_on_port(7860)
-    if remaining_5173 or remaining_7860:
-        warn(f"Portas ainda ocupadas: 5173={remaining_5173}, 7860={remaining_7860}")
-        warn("Tente encerrar manualmente os processos e reiniciar o executor.")
 
     # 8. Inicia Vite dev server (porta 5173)
     vite_proc = start_vite()
