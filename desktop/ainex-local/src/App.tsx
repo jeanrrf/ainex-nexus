@@ -514,7 +514,8 @@ export default function App() {
     <div className="relative w-full h-full overflow-hidden bg-[#0a0a0a] text-slate-100 select-none">
       <NeuralOrb
         state={orbState}
-        audioLevel={Math.max(audioLevels.input, audioLevels.output)}
+        inputAudioLevel={audioLevels.input}
+        outputAudioLevel={audioLevels.output}
       />
 
       <DrawerMenu
