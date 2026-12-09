@@ -312,6 +312,9 @@ export class AinexWebRTC {
           this.remoteStream.addTrack(event.track);
           if (this.audioElement) {
             this.audioElement.srcObject = this.remoteStream;
+            void this.audioElement.play().catch(() => {
+              // Autoplay pode ser bloqueado pelo navegador até interação do usuário
+            });
           }
           if (this.audioContext && this.outputAnalyser) {
             try {

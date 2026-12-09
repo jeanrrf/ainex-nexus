@@ -752,6 +752,8 @@ class LatencyProcessor(FrameProcessor):
                 and self._state.first_audio_time is None
             ):
                 self._state.first_audio_time = now
+                tts_ms: float | None = None
+                e2e_ms: float | None = None
                 if self._state.tts_start_time is not None:
                     tts_ms = (now - self._state.tts_start_time) * 1000
                     await self._send(
@@ -781,10 +783,11 @@ class LatencyProcessor(FrameProcessor):
                     VOICE_E2E_LATENCY_MS.observe(e2e_ms)
                     self._recorder.update(self._state.turn_id, e2e_backend_ms=e2e_ms)
                 # MOS estimado (heurística simplificada baseada em latência TTS)
-                mos = _estimate_mos(tts_ms)
-                VOICE_TTS_MOS.set(mos)
-                await self._send("tts-mos-estimado", mos)
-                self._recorder.update(self._state.turn_id, mos_estimated=mos)
+                if tts_ms is not None:
+                    mos = _estimate_mos(tts_ms)
+                    VOICE_TTS_MOS.set(mos)
+                    await self._send("tts-mos-estimado", mos)
+                    self._recorder.update(self._state.turn_id, mos_estimated=mos)
                 turn_total_ms = (now - self._state.audio_input_time) * 1000
                 self._recorder.finish_turn(
                     self._state.turn_id,

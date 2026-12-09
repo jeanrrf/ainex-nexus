@@ -82,22 +82,22 @@ const fragmentShader = `
     float radius = length(local);
     float orbMask = 1.0 - smoothstep(0.39, 0.62, radius);
     float ringMask = 1.0 - smoothstep(0.025, 0.15, abs(radius - 0.43));
-    float audioMotion = smoothstep(0.02, 0.7, uAudio);
-    float activity = max(uActivity, audioMotion * 0.5);
+    float audioMotion = smoothstep(0.15, 0.85, uAudio);
+    float activity = max(uActivity, audioMotion * 0.35);
 
     float waveA = sin(local.x * 19.0 + local.y * 13.0 + uTime * (0.7 + activity * 1.4));
     float waveB = cos(local.y * 22.0 - local.x * 16.0 - uTime * (0.5 + activity * 1.1));
     float waveC = sin((local.x - local.y) * 31.0 + uTime * 0.65);
     float modeMotion = uMode < 0.5 ? 0.72 : (uMode < 1.5 ? 0.38 : (uMode < 2.5 ? 1.28 : 0.54));
-    float motion = (0.0025 + activity * 0.006 + audioMotion * 0.004) * modeMotion;
+    float motion = (0.0025 + activity * 0.004 + audioMotion * 0.0015) * modeMotion;
     vec2 direction = vec2(waveA + waveB * 0.55, waveB - waveC * 0.45);
     float mask = uMode > 2.5 ? ringMask : orbMask;
     imageUv += direction * motion * mask * vec2(1.0 / uTextureAspect, 1.0);
 
     vec4 color = texture2D(uMap, clamp(imageUv, 0.001, 0.999));
-    // Keep audio response local to the orb/ring; never flash the full viewport.
+    // Keep audio response local to the orb/ring; subtle pulse only from state activity.
     float visualMask = uMode > 2.5 ? ringMask : orbMask;
-    float pulse = 1.0 + (activity * 0.03 + audioMotion * 0.02) * visualMask;
+    float pulse = 1.0 + activity * 0.025 * visualMask;
     color.rgb *= pulse;
 
     if (uMode > 2.5) {

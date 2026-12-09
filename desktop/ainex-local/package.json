@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "app": "python ../../scripts/run_app.py"
+    "app": "python ../../scripts/run_app.py",
+    "app:build": "python ../../scripts/install_and_build.py"
   },
   "dependencies": {
     "@react-three/fiber": "^8.16.0",
