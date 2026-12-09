@@ -42,6 +42,15 @@ try:
     import jiwer
 except ImportError:  # pragma: no cover — jiwer opcional, instalado com extra voice
     jiwer = None  # type: ignore[assignment]
+
+try:
+    import numpy as np
+    from faster_whisper import WhisperModel
+except (
+    ImportError
+):  # pragma: no cover — faster-whisper opcional, instalado com extra voice
+    WhisperModel = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
@@ -810,6 +819,125 @@ class LatencyProcessor(FrameProcessor):
             )
 
 
+# ── STT gratuito offline — OpenAI Whisper via faster-whisper ─────────────
+
+
+class WhisperSTTProcessor(FrameProcessor):
+    """Transcreve áudio do usuário em texto usando Whisper local (faster-whisper).
+
+    Executa 100% offline, sem chave de API. Recebe InputAudioRawFrame (16 kHz,
+    mono, PCM 16-bit), acumula o áudio de um turno e detecta o fim da fala por
+    energia (RMS). Quando o silêncio persiste, transcreve o segmento acumulado
+    e emite TranscriptionFrame para o restante do pipeline (LLM, TTS, latência).
+
+    O modelo padrão é "small" (bom equilíbrio precisão/velocidade para PT-BR).
+    Pode ser ajustado via variável AINEX_WHISPER_MODEL (tiny, base, small,
+    medium, large-v3).
+    """
+
+    def __init__(
+        self,
+        model_name: str = "small",
+        language: str = "pt",
+        device: str = "cpu",
+        compute_type: str = "int8",
+    ):
+        super().__init__()
+        if WhisperModel is None:
+            raise ImportError(
+                "faster-whisper não está instalado. Adicione o extra 'voice'."
+            )
+        self._model_name = model_name
+        self._language = language
+        self._device = device
+        self._compute_type = compute_type
+        self._model: WhisperModel | None = None
+        self._audio_chunks: list[bytes] = []
+        self._sample_rate = 16000
+        self._frame_ms = 20  # cada InputAudioRawFrame traz ~20 ms de áudio
+        self._silence_frames_max = 25  # ~500 ms de silêncio encerra o turno
+        self._min_audio_frames = 15  # ~300 ms mínimo para transcrever
+        self._silence_frames = 0
+        self._speech_started = False
+        self._silence_threshold = 0.015  # RMS abaixo disso é considerado silêncio
+
+    @property
+    def model(self) -> WhisperModel:
+        if self._model is None:
+            self._model = WhisperModel(
+                self._model_name,
+                device=self._device,
+                compute_type=self._compute_type,
+            )
+        return self._model
+
+    def _pcm16_to_float32(self, data: bytes) -> np.ndarray:
+        """Converte PCM 16-bit little-endian para float32 normalizado [-1, 1]."""
+        if np is None:
+            raise ImportError("numpy não está disponível.")
+        arr = np.frombuffer(data, dtype=np.int16).astype(np.float32)
+        return arr / 32768.0
+
+    def _rms(self, audio_float: np.ndarray) -> float:
+        if len(audio_float) == 0:
+            return 0.0
+        return float(np.sqrt(np.mean(audio_float * audio_float)))
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, InputAudioRawFrame):
+            self._audio_chunks.append(frame.data)
+            audio_float = self._pcm16_to_float32(frame.data)
+            rms = self._rms(audio_float)
+
+            if rms > self._silence_threshold:
+                self._speech_started = True
+                self._silence_frames = 0
+            elif self._speech_started:
+                self._silence_frames += 1
+                if (
+                    self._silence_frames >= self._silence_frames_max
+                    and len(self._audio_chunks) >= self._min_audio_frames
+                ):
+                    await self._flush_and_transcribe()
+        elif isinstance(frame, TranscriptionFrame):
+            # Passa adiante transcrições já finalizadas (não as regeneramos)
+            await self.push_frame(frame, direction)
+        else:
+            await self.push_frame(frame, direction)
+
+    async def _flush_and_transcribe(self) -> None:
+        if not self._audio_chunks:
+            return
+        audio = b"".join(self._audio_chunks)
+        self._audio_chunks = []
+        self._silence_frames = 0
+        self._speech_started = False
+        await self._transcribe(audio)
+
+    async def _transcribe(self, pcm16_audio: bytes) -> None:
+        if not pcm16_audio:
+            return
+        try:
+            audio_float = await asyncio.to_thread(self._pcm16_to_float32, pcm16_audio)
+            if len(audio_float) < self._sample_rate * 0.3:  # menos de 0.3s
+                return
+            segments, _info = await asyncio.to_thread(
+                self.model.transcribe,
+                audio_float,
+                language=self._language,
+                vad_filter=True,
+                word_timestamps=False,
+            )
+            text = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+            if text:
+                await self.push_frame(
+                    TranscriptionFrame(text=text, finalized=True),
+                )
+        except Exception as exc:  # noqa: BLE001 — ASR não deve quebrar o pipeline
+            logger.warning("Whisper STT falhou (%s)", type(exc).__name__)
+
+
 @app.get("/metrics")
 async def metrics():
     """Exposição de métricas Prometheus para coleta externa."""
@@ -855,7 +983,11 @@ async def health():
     return {
         "status": "ok",
         "language": "pt-BR",
-        "asr": "Parakeet 1.1B RNNT Multilingual",
+        "asr": (
+            "NVIDIA Parakeet 1.1B RNNT Multilingual"
+            if os.getenv("AINEX_STT_PROVIDER", "whisper").lower() == "nvidia"
+            else f"Whisper {os.getenv('AINEX_WHISPER_MODEL', 'small')} (faster-whisper)"
+        ),
         "llm": NEMOTRON_MODEL,
         "tts": "Magpie TTS Multilingual",
         "voice": MAGPIE_VOICE_ID,
@@ -1089,20 +1221,30 @@ async def rtv_signal(payload: SignalRequest):
 
 async def _run_voice_pipeline(transport, api_key: str) -> None:
 
-    stt = NvidiaSTTService(
-        api_key=api_key,
-        server=NVIDIA_SPEECH_SERVER,
-        use_ssl=True,
-        model_function_map={
-            "function_id": PARAKEET_FUNCTION_ID,
-            "model_name": "parakeet-1.1b-rnnt-multilingual-asr",
-        },
-        settings=NvidiaSTTService.Settings(
-            language=Language.PT_BR,
-            automatic_punctuation=True,
-            interim_results=True,
-        ),
-    )
+    # ── STT: Whisper offline (padrão, gratuito) ou NVIDIA Parakeet (fallback)
+    stt_provider = os.getenv("AINEX_STT_PROVIDER", "whisper").lower()
+    if stt_provider == "nvidia" and api_key:
+        stt = NvidiaSTTService(
+            api_key=api_key,
+            server=NVIDIA_SPEECH_SERVER,
+            use_ssl=True,
+            model_function_map={
+                "function_id": PARAKEET_FUNCTION_ID,
+                "model_name": "parakeet-1.1b-rnnt-multilingual-asr",
+            },
+            settings=NvidiaSTTService.Settings(
+                language=Language.PT_BR,
+                automatic_punctuation=True,
+                interim_results=True,
+            ),
+        )
+    else:
+        stt = WhisperSTTProcessor(
+            model_name=os.getenv("AINEX_WHISPER_MODEL", "small"),
+            language="pt",
+            device=os.getenv("AINEX_WHISPER_DEVICE", "cpu"),
+            compute_type=os.getenv("AINEX_WHISPER_COMPUTE_TYPE", "int8"),
+        )
     llm = NvidiaLLMService(
         api_key=api_key,
         settings=NvidiaLLMService.Settings(
