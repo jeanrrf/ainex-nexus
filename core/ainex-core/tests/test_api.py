@@ -81,7 +81,7 @@ def test_memories_crud_and_search(client: TestClient):
     assert del_res.status_code in (200, 204)
 
 
-def test_local_mutations_need_no_session_token(client: TestClient):
+def test_local_mutations_work_without_authentication(client: TestClient):
     res = client.post(
         "/memories",
         json={"category": "personal", "content": "Acesso local sem token"},
