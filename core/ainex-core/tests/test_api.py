@@ -88,6 +88,12 @@ def test_local_mutations_need_no_session_token(client: TestClient):
         headers={"Origin": "http://localhost:5173"},
     )
     assert res.status_code == 201
+    memory_id = res.json()["id"]
+    deleted = client.delete(
+        f"/memories/{memory_id}",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert deleted.status_code in (200, 204)
 
 
 def test_reject_external_origin(client: TestClient):
