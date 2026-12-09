@@ -22,6 +22,7 @@ import time
 import uuid
 import wave
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,6 +43,75 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from .memory_api import build_memory_context
 from .memory_api import router as memory_router
+
+# ── Governance Core (capabilities, permissions, approvals, audit, runtime) ──
+from .governance.store import GovernanceStore
+from .governance.models import ExecutionContext, RiskLevel
+from .capabilities.registry import CapabilityRegistry
+from .capabilities.builtins import register_safe_capabilities
+from .permissions.engine import PermissionEngine
+from .approvals.engine import ApprovalEngine
+from .audit.engine import AuditEngine
+from .agent_runtime.runtime import AgentRuntime
+
+# Instâncias globais do Governance Core (inicializadas sob demanda)
+_governance_store = None
+_capability_registry = None
+_permission_engine = None
+_approval_engine = None
+_audit_engine = None
+_agent_runtime = None
+
+
+def _get_governance():
+    """Retorna instâncias do Governance Core, inicializando sob demanda."""
+    global _governance_store, _capability_registry, _permission_engine
+    global _approval_engine, _audit_engine, _agent_runtime
+
+    if _agent_runtime is not None:
+        return (
+            _governance_store,
+            _capability_registry,
+            _permission_engine,
+            _approval_engine,
+            _audit_engine,
+            _agent_runtime,
+        )
+
+    _governance_store = GovernanceStore(db_path="data/ainex_governance.db")
+    _capability_registry = CapabilityRegistry()
+    _permission_engine = PermissionEngine(_governance_store)
+    _approval_engine = ApprovalEngine(_governance_store)
+    _audit_engine = AuditEngine(_governance_store)
+    _agent_runtime = AgentRuntime(
+        registry=_capability_registry,
+        permissions=_permission_engine,
+        approvals=_approval_engine,
+        audit=_audit_engine,
+    )
+
+    # Registra capacidades seguras built-in (apenas memory.search por ora)
+    register_safe_capabilities(_capability_registry)
+
+    # Concede permissão de leitura de memória para o solicitante local
+    _permission_engine.grant(
+        subject="ainex.local",
+        capability_id="memory.search",
+        resource="memory",
+        operation="search",
+        scope="*",
+        level=RiskLevel.READ,
+    )
+
+    return (
+        _governance_store,
+        _capability_registry,
+        _permission_engine,
+        _approval_engine,
+        _audit_engine,
+        _agent_runtime,
+    )
+
 
 app = FastAPI()
 app.include_router(memory_router)
@@ -286,8 +356,8 @@ def _generate_tts_audio_sync(text: str, api_key: str, voice_name: str = MAGPIE_V
         return None
 
 
-async def _generate_tts_audio(text: str, api_key: str) -> str | None:
-    return await asyncio.to_thread(_generate_tts_audio_sync, text, api_key)
+async def _generate_tts_audio(text: str, api_key: str, voice_name: str = MAGPIE_VOICE_ID) -> str | None:
+    return await asyncio.to_thread(_generate_tts_audio_sync, text, api_key, voice_name)
 
 
 class TextChatRequest(BaseModel):
@@ -296,9 +366,78 @@ class TextChatRequest(BaseModel):
     voice: str = Field(default=MAGPIE_VOICE_ID, description="ID da voz TTS a ser usada.")
 
 
+# Schemas de ferramentas (function calling) expostos ao LLM.
+# Cada entrada descreve uma capacidade registrada que o modelo pode chamar.
+TOOLS_SCHEMA = [
+    {
+        "type": "function",
+        "function": {
+            "name": "memory.search",
+            "description": "Pesquisa texto no Memory Core autorizado (memórias pessoais, projetos, episódios, operações).",
+            "parameters": {
+                "type": "object",
+                "required": ["query"],
+                "additionalProperties": False,
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500,
+                        "description": "Termo ou frase para buscar na memória.",
+                    }
+                },
+            },
+        },
+    }
+]
+
+
+def _build_system_prompt(memory_context: str | None) -> str:
+    system_content = (
+        "Você é a AINEX NEXUS, uma assistente pessoal. "
+        "Converse naturalmente em português brasileiro, com respostas claras e "
+        "objetivas. Não afirme ter executado ações ou acessado dados que não "
+        "recebeu.\n\n"
+        "Você tem acesso à seguinte ferramenta:\n"
+        "- memory.search: pesquisa texto no Memory Core autorizado. "
+        "Use sempre que o usuário perguntar sobre algo que possa estar armazenado na memória "
+        "(ex: 'o que eu disse antes?', 'lembre de', 'minhas anotações', 'conversa anterior')."
+    )
+    if memory_context:
+        system_content += "\n\nContexto de memória já recuperado:\n" + memory_context
+    return system_content
+
+
+async def _execute_tool_call(
+    tool_name: str,
+    tool_arguments: dict[str, Any],
+    requester: str = "ainex.local",
+) -> dict[str, Any]:
+    """Executa uma chamada de ferramenta via AgentRuntime."""
+    (
+        _governance_store,
+        _capability_registry,
+        _permission_engine,
+        _approval_engine,
+        _audit_engine,
+        agent_runtime,
+    ) = _get_governance()
+
+    context = ExecutionContext(requester=requester, scope="*")
+    result = await agent_runtime.execute(
+        capability_id=tool_name,
+        resource="memory",
+        operation="search",
+        parameters=tool_arguments,
+        context=context,
+    )
+    return result.value or {}
+
+
 @app.post("/chat/text")
 async def chat_text(payload: TextChatRequest):
-    """Endpoint de chat por texto: recebe uma mensagem, responde via LLM e (opcional) TTS.
+    """Endpoint de chat por texto: recebe uma mensagem, responde via LLM com suporte
+    a actions agenticas (function calling) e (opcional) TTS.
 
     Retorna tempos por estágio (llm_ms, tts_ms, total_ms) para medição de latência.
     O TTS é opcional e não bloqueia o retorno do texto.
@@ -315,20 +454,13 @@ async def chat_text(payload: TextChatRequest):
 
     t0_total = time.monotonic()
 
-    # Contexto de memória baseado na mensagem do usuário
+    # Contexto de memória baseado na mensagem do usuário (para o system prompt)
     memory_context = await asyncio.to_thread(
         build_memory_context, user_message=user_text, limit=5
     )
-    system_content = (
-        "Você é a AINEX NEXUS, uma assistente pessoal. "
-        "Converse naturalmente em português brasileiro, com respostas claras e "
-        "objetivas. Não afirme ter executado ações ou acessado dados que não "
-        "recebeu."
-    )
-    if memory_context:
-        system_content += "\n\n" + memory_context
+    system_content = _build_system_prompt(memory_context)
 
-    # Chamada ao LLM Nemotron via API OpenAI-compatible da NVIDIA NIM
+    # Chamada ao LLM Nemotron com suporte a function calling
     t0_llm = time.monotonic()
     try:
         client = _get_llm_client()
@@ -340,14 +472,62 @@ async def chat_text(payload: TextChatRequest):
             ],
             temperature=0.6,
             max_tokens=128,
+            tools=TOOLS_SCHEMA,
+            tool_choice="auto",
         )
-        reply_text = completion.choices[0].message.content or ""
+        message = completion.choices[0].message
     except Exception as exc:
         logger.warning("Falha no provedor de linguagem (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=502, detail="Falha ao gerar resposta no provedor de linguagem."
         ) from exc
     llm_ms = (time.monotonic() - t0_llm) * 1000
+
+    # Se o LLM solicitou chamada de ferramenta, executa via AgentRuntime
+    tool_calls = getattr(message, "tool_calls", None) or []
+    tool_results = []
+    if tool_calls:
+        for tc in tool_calls:
+            fn = tc.function
+            name = fn.name
+            try:
+                args = json.loads(fn.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            try:
+                value = await _execute_tool_call(name, args)
+                tool_results.append({"name": name, "result": value})
+            except Exception as exc:  # noqa: BLE001 — falha de tool não bloqueia o chat
+                logger.warning("Falha na execução da ferramenta %s (%s)", name, type(exc).__name__)
+                tool_results.append({"name": name, "error": str(exc)})
+
+        # Se houve tool calls, envia os resultados de volta ao LLM para resposta final
+        if tool_results:
+            t0_llm2 = time.monotonic()
+            try:
+                follow_up_messages = [
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": user_text},
+                    message,
+                    {
+                        "role": "tool",
+                        "content": json.dumps(tool_results, ensure_ascii=False),
+                    },
+                ]
+                completion2 = await client.chat.completions.create(
+                    model=NEMOTRON_MODEL,
+                    messages=follow_up_messages,
+                    temperature=0.6,
+                    max_tokens=128,
+                )
+                reply_text = completion2.choices[0].message.content or ""
+                llm_ms2 = (time.monotonic() - t0_llm2) * 1000
+                llm_ms += llm_ms2  # soma o tempo da segunda chamada
+            except Exception as exc:
+                logger.warning("Falha na segunda chamada ao LLM (%s)", type(exc).__name__)
+                reply_text = message.content or ""
+    else:
+        reply_text = message.content or ""
 
     # Geração de áudio TTS (opcional, não bloqueante para o texto)
     tts_ms: float | None = None
@@ -366,7 +546,60 @@ async def chat_text(payload: TextChatRequest):
         "llm_ms": round(llm_ms, 1),
         "tts_ms": round(tts_ms, 1) if tts_ms is not None else None,
         "total_ms": round(total_ms, 1),
+        "tools_called": [t["name"] for t in tool_results] if tool_results else None,
     }
+
+
+# ── Endpoints de aprovação de capacidades agenticas ──────────────────────
+class ApprovalDecideRequest(BaseModel):
+    approved: bool = Field(..., description="Se true, aprova; se false, rejeita.")
+    decided_by: str = Field(..., min_length=1, max_length=120, description="Quem está decidindo.")
+
+
+@app.get("/approvals/pending")
+async def list_pending_approvals():
+    """Lista solicitações de aprovação pendentes."""
+    store = _get_governance()[0]
+    rows = store.execute(
+        "SELECT * FROM approval_requests WHERE status = 'pending' AND expires_at > ? "
+        "ORDER BY created_at DESC",
+        (datetime.now(UTC).isoformat(),),
+    ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "execution_id": row["execution_id"],
+            "requester": row["requester"],
+            "capability_id": row["capability_id"],
+            "resource": row["resource"],
+            "operation": row["operation"],
+            "scope": row["scope"],
+            "parameters": json.loads(row["parameters_json"]),
+            "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+        }
+        for row in rows
+    ]
+
+
+@app.post("/approvals/{approval_id}/decide")
+async def decide_approval(approval_id: str, payload: ApprovalDecideRequest):
+    """Aprova ou rejeita uma solicitação de aprovação pendente."""
+    _, _, _, approval_engine, _, _ = _get_governance()
+    try:
+        request = approval_engine.decide(
+            approval_id,
+            approved=payload.approved,
+            decided_by=payload.decided_by,
+        )
+        return {
+            "id": request.id,
+            "status": request.status,
+            "decided_at": request.decided_at.isoformat() if request.decided_at else None,
+            "decided_by": request.decided_by,
+        }
+    except ApprovalError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _run_server() -> None:
