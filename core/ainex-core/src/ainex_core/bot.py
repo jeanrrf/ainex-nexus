@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
-import hmac
 import io
 import ipaddress
 import json
@@ -24,7 +22,6 @@ import sys
 import time
 import uuid
 import wave
-from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -116,75 +113,6 @@ LOCAL_ALLOWED_ORIGINS = (
     "tauri://localhost",
 )
 
-# ── Challenge-response para auth mútua inter-processo (gap P2) ──────────
-
-_challenge_nonces: dict[str, float] = {}
-_CHALLENGE_TTL_SEC = 300  # 5 minutos
-
-# Rotas que usam proxy do Tauri com token de sessão — isentas de challenge-response
-_AUTH_CHALLENGE_EXEMPT_PATHS = (
-    "/memories",
-    "/chat/text",
-    "/rtvi/signal",
-    "/auth/challenge",
-)
-
-
-@app.get("/auth/challenge")
-async def auth_challenge():
-    """Gera um nonce para challenge-response de autenticação mútua."""
-    nonce = uuid.uuid4().hex
-    _challenge_nonces[nonce] = time.monotonic()
-    # Limpar nonces expirados
-    now = time.monotonic()
-    expired = [k for k, v in _challenge_nonces.items() if now - v > _CHALLENGE_TTL_SEC]
-    for k in expired:
-        del _challenge_nonces[k]
-    return {"nonce": nonce, "ttl_sec": _CHALLENGE_TTL_SEC}
-
-
-def _is_exempt_path(path: str) -> bool:
-    return any(path.startswith(p) for p in _AUTH_CHALLENGE_EXEMPT_PATHS)
-
-
-def _verify_challenge_response(nonce: str, response: str, session_token: str) -> bool:
-    """Verifica HMAC-SHA256(nonce, session_token) == response."""
-    if nonce not in _challenge_nonces:
-        return False
-    expected = hmac.new(
-        session_token.encode("utf-8"),
-        nonce.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    return hmac.compare_digest(response, expected)
-
-
-@app.middleware("http")
-async def mutual_auth_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    """Exige challenge-response para mutações em rotas não-proxied."""
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not _is_exempt_path(
-        request.url.path
-    ):
-        nonce = request.headers.get("X-Ainex-Challenge-Nonce", "")
-        response = request.headers.get("X-Ainex-Challenge-Response", "")
-        session_token = request.headers.get("X-Ainex-Session", "")
-
-        if not nonce or not response or not session_token:
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Challenge-response obrigatório para mutações."},
-            )
-        if not _verify_challenge_response(nonce, response, session_token):
-            VOICE_ERRORS_TOTAL.labels(stage="auth").inc()
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Challenge-response inválido ou expirado."},
-            )
-    return await call_next(request)
-
-
 # ── Logging estruturado (JSON) + sanitização de secrets ─────────────────
 
 
@@ -205,9 +133,7 @@ _handler = logging.StreamHandler(sys.stdout)
 _handler.setFormatter(_JsonFormatter())
 
 _SECRET_PATTERNS = [
-    ("NVIDIA_API_KEY", "NVIDIA_API_KEY"),
-    ("AINEX_SESSION_TOKEN", "AINEX_SESSION_TOKEN"),
-    ("Authorization", "Authorization"),
+    ("NVIDIA_API_KEY", "NVIDIA_API_KEY"),    ("Authorization", "Authorization"),
     ("Bearer ", "Bearer "),
     ("sk-", "sk-"),
 ]
@@ -279,66 +205,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
-
-
-# ── Rate limiting adaptativo por sessão/IP ──────────────────────────────
-
-_RATE_LIMIT_WINDOW_SEC = 60
-_RATE_LIMIT_MAX_REQUESTS = 60  # requests por janela de 60s por session token
-
-_rate_limit_state: dict[str, deque[float]] = defaultdict(deque)
-
-
-def _check_rate_limit(identifier: str) -> bool:
-    """Retorna True se a requisição deve ser permitida."""
-    now = time.monotonic()
-    window = _rate_limit_state[identifier]
-    # Remover timestamps fora da janela
-    while window and window[0] < now - _RATE_LIMIT_WINDOW_SEC:
-        window.popleft()
-    if len(window) >= _RATE_LIMIT_MAX_REQUESTS:
-        return False
-    window.append(now)
-    return True
-
-
-@app.middleware("http")
-async def rate_limit_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    """Rate limiting adaptativo baseado no token de sessão ou IP do cliente."""
-    client_host = request.client.host if request.client else "unknown"
-    session_token = request.headers.get("x-ainex-session", client_host)
-    identifier = session_token if session_token else client_host
-
-    if not _check_rate_limit(identifier):
-        return JSONResponse(
-            status_code=429,
-            content={"detail": "Muitas requisições. Tente novamente mais tarde."},
-            headers={"Retry-After": str(_RATE_LIMIT_WINDOW_SEC)},
-        )
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def require_session_token(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    """Require the launch-scoped token provisioned by the Tauri host."""
-    # Modo desenvolvimento: AINEX_DEV=1 desabilita validação de token
-    if os.getenv("AINEX_DEV") == "1":
-        return await call_next(request)
-
-    expected = os.getenv("AINEX_SESSION_TOKEN")
-    if not expected:
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "A sessão segura do desktop não foi provisionada."},
-        )
-    supplied = request.headers.get("x-ainex-session", "")
-    if not supplied or not hmac.compare_digest(supplied, expected):
-        return JSONResponse(status_code=401, content={"detail": "Sessão inválida."})
-    return await call_next(request)
 
 
 # The local app accepts only loopback hosts and known local/Tauri origins.
