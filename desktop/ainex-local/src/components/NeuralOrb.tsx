@@ -7,7 +7,8 @@ const ORB_IMAGE = '/orbs/flow.webp';
 
 interface NeuralOrbProps {
   state?: OrbState;
-  audioLevel?: number;
+  inputAudioLevel?: number;
+  outputAudioLevel?: number;
 }
 
 const STATE_ACTIVITY: Record<OrbState, number> = {
@@ -29,7 +30,8 @@ const vertexShader = `
 const fragmentShader = `
   uniform sampler2D uMap;
   uniform float uTime;
-  uniform float uAudio;
+  uniform float uInputAudio;
+  uniform float uOutputAudio;
   uniform float uActivity;
   uniform float uMode;
   uniform float uTextureAspect;
@@ -52,7 +54,9 @@ const fragmentShader = `
     float ringMask = 1.0 - smoothstep(0.025, 0.15, abs(radius - 0.43));
     // Audio RMS chega normalizado entre 0 e 1 pelo analisador WebRTC.
     // A resposta começa em níveis baixos para não deixar a esfera visualmente inerte.
-    float audioMotion = smoothstep(0.025, 0.42, uAudio);
+    float inputMotion = smoothstep(0.025, 0.42, uInputAudio);
+    float outputMotion = smoothstep(0.025, 0.42, uOutputAudio);
+    float audioMotion = max(inputMotion, outputMotion);
     float activity = max(uActivity, audioMotion * 0.52);
 
     float waveA = sin(local.x * 19.0 + local.y * 13.0 + uTime * (0.7 + activity * 1.4));
@@ -68,8 +72,9 @@ const fragmentShader = `
     float radial = 1.0 - smoothstep(0.08, 0.62, radius);
     imageUv += direction * motion * mask * vec2(1.0 / uTextureAspect, 1.0);
     imageUv += normalize(local + vec2(0.0001)) * breathing * radial * vec2(1.0 / uTextureAspect, 1.0);
-    float audioRipple = sin(radius * 42.0 - uTime * (2.0 + audioMotion * 5.0)) * audioMotion;
-    imageUv += normalize(local + vec2(0.0001)) * audioRipple * 0.0032 * mask * vec2(1.0 / uTextureAspect, 1.0);
+    float inputRipple = sin(radius * 42.0 - uTime * (2.0 + inputMotion * 5.0)) * inputMotion;
+    float outputRipple = sin(radius * 34.0 - uTime * (1.6 + outputMotion * 4.0)) * outputMotion;
+    imageUv += normalize(local + vec2(0.0001)) * (inputRipple * 0.0024 + outputRipple * 0.0032) * mask * vec2(1.0 / uTextureAspect, 1.0);
 
     vec4 color = texture2D(uMap, clamp(imageUv, 0.001, 0.999));
     float visualMask = uMode > 2.5 ? ringMask : orbMask;
@@ -100,7 +105,7 @@ const fragmentShader = `
   }
 `;
 
-function OrbImage({ state, audioLevel }: { state: OrbState; audioLevel: number }) {
+function OrbImage({ state, inputAudioLevel, outputAudioLevel }: { state: OrbState; inputAudioLevel: number; outputAudioLevel: number }) {
   const texture = useLoader(THREE.TextureLoader, ORB_IMAGE);
   const { size, camera } = useThree();
   const mode = 0;
@@ -131,7 +136,8 @@ function OrbImage({ state, audioLevel }: { state: OrbState; audioLevel: number }
         uniforms: {
           uMap: { value: texture },
           uTime: { value: 0 },
-          uAudio: { value: 0 },
+          uInputAudio: { value: 0 },
+          uOutputAudio: { value: 0 },
           uActivity: { value: activity },
           uMode: { value: mode },
           uTextureAspect: { value: texture.image.width / texture.image.height },
@@ -146,7 +152,8 @@ function OrbImage({ state, audioLevel }: { state: OrbState; audioLevel: number }
 
   useFrame(({ clock }, delta) => {
     material.uniforms.uTime.value = clock.getElapsedTime();
-    material.uniforms.uAudio.value = THREE.MathUtils.damp(material.uniforms.uAudio.value, audioLevel, 5, delta);
+    material.uniforms.uInputAudio.value = THREE.MathUtils.damp(material.uniforms.uInputAudio.value, inputAudioLevel, 6, delta);
+    material.uniforms.uOutputAudio.value = THREE.MathUtils.damp(material.uniforms.uOutputAudio.value, outputAudioLevel, 5, delta);
     material.uniforms.uActivity.value = THREE.MathUtils.damp(material.uniforms.uActivity.value, activity, 3.5, delta);
     material.uniforms.uMode.value = mode;
     material.uniforms.uScreenAspect.value = size.width / size.height;
@@ -160,7 +167,7 @@ function OrbImage({ state, audioLevel }: { state: OrbState; audioLevel: number }
   );
 }
 
-export default function NeuralOrb({ state = 'idle', audioLevel = 0 }: NeuralOrbProps) {
+export default function NeuralOrb({ state = 'idle', inputAudioLevel = 0, outputAudioLevel = 0 }: NeuralOrbProps) {
   return (
       <div className="absolute inset-x-0 top-0 bottom-20 overflow-hidden bg-black" aria-label="Orb neural AINEX">
       <Canvas
@@ -171,7 +178,7 @@ export default function NeuralOrb({ state = 'idle', audioLevel = 0 }: NeuralOrbP
         style={{ display: 'block', width: '100%', height: '100%' }}
       >
         <Suspense fallback={null}>
-          <OrbImage state={state} audioLevel={audioLevel} />
+          <OrbImage state={state} inputAudioLevel={inputAudioLevel} outputAudioLevel={outputAudioLevel} />
         </Suspense>
       </Canvas>
     </div>
