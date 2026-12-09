@@ -594,7 +594,21 @@ def _build_system_prompt(memory_context: str | None) -> str:
         "- system.info: retorna informações básicas do sistema e do backend.\n"
         "- file.read: lê o conteúdo de um arquivo no diretório de dados (requer aprovação do usuário).\n"
         "- file.write: escreve conteúdo em um arquivo no diretório de dados (requer aprovação do usuário).\n\n"
-        "Sempre que uma ferramenta exigir aprovação, informe ao usuário que a ação precisa ser aprovada antes de ser executada."
+        "EXEMPLOS DE USO DAS FERRAMENTAS:\n"
+        "Usuário: 'O que eu anotei sobre o projeto AINEX antes?'\n"
+        "Você: chama memory.search(query='projeto AINEX')\n\n"
+        "Usuário: 'Leia a memória com ID abc-123'\n"
+        "Você: chama memory.read(memory_id='abc-123')\n\n"
+        "Usuário: 'Salve que eu prefiro reuniões pela manhã'\n"
+        "Você: chama memory.create(content='prefere reuniões pela manhã', category='personal')\n"
+        "       (informe ao usuário que a ação precisa ser aprovada antes de ser executada)\n\n"
+        "Usuário: 'Quais informações do sistema?'\n"
+        "Você: chama system.info()\n\n"
+        "Usuário: 'Leia o arquivo notas.txt'\n"
+        "Você: chama file.read(path='notas.txt')\n"
+        "       (informe ao usuário que a ação precisa ser aprovada antes de ser executada)\n\n"
+        "Sempre que uma ferramenta exigir aprovação, informe ao usuário que a ação precisa ser aprovada antes de ser executada.\n"
+        "Não chame ferramentas se o usuário apenas quiser conversar sem solicitar uma ação específica."
     )
     if memory_context:
         system_content += "\n\nContexto de memória já recuperado:\n" + memory_context
