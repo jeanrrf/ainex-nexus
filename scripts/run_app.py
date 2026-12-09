@@ -238,37 +238,35 @@ def ensure_rust_and_mingw() -> bool:
 
 
 def _get_pids_on_port(port: int) -> list[str]:
-    """Retorna os PIDs de processos escutando na porta especificada (Windows).
+    """Retorna os PIDs de qualquer processo conectado na porta especificada (Windows).
 
-    Apenas conexões em estado LISTENING são consideradas; conexões em
-    TIME_WAIT, ESTABLISHED etc. (PID 0) são ignoradas.
+    Usa Get-NetTCPConnection do PowerShell para detecção confiável de todos os
+    estados de conexão na porta, garantindo que nada esteja ocupando-a antes
+    de iniciar um novo servidor.
     """
     pids: list[str] = []
+    if os.name != "nt":
+        return pids
     try:
+        ps_cmd = (
+            f"Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue "
+            f"| Select-Object -ExpandProperty OwningProcess"
+        )
         result = subprocess.run(
-            ["netstat", "-ano", "-p", "TCP"],
+            ["powershell.exe", "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
         )
         for line in result.stdout.splitlines():
-            if f":{port} " not in line and f":{port}\t" not in line:
-                continue
-            parts = line.split()
-            if len(parts) < 5:
-                continue
-            state = parts[3]
-            pid = parts[-1]
-            if state.upper() != "LISTENING":
-                continue
-            if not pid.isdigit() or pid == "0" or pid == str(os.getpid()):
-                continue
-            pids.append(pid)
+            pid = line.strip()
+            if pid.isdigit() and int(pid) != 0 and int(pid) != os.getpid():
+                pids.append(pid)
     except Exception as exc:
         warn(f"Não foi possível verificar porta {port}: {exc}")
     return pids
 
 
-def _wait_for_port_free(port: int, max_wait_sec: float = 5.0) -> bool:
+def _wait_for_port_free(port: int, max_wait_sec: float = 10.0) -> bool:
     """Aguarda até que a porta esteja livre, retornando True se liberada."""
     import time as _time
 
@@ -276,49 +274,71 @@ def _wait_for_port_free(port: int, max_wait_sec: float = 5.0) -> bool:
     while _time.monotonic() < deadline:
         if not _get_pids_on_port(port):
             return True
-        _time.sleep(0.25)
+        _time.sleep(0.5)
     return False
 
 
-def kill_process_on_port(port: int) -> None:
-    """Mata qualquer processo escutando na porta especificada (Windows).
+def kill_process_on_port(port: int, max_retries: int = 3) -> None:
+    """Mata qualquer processo conectado na porta especificada (Windows).
 
     Tenta encerrar árvores de processos e aguarda a liberação real da porta
     antes de retornar, evitando erros de "port already in use" ao reiniciar.
+    Faz múltiplas tentativas se a porta continuar ocupada.
     """
     if os.name != "nt":
         return
-    pids = _get_pids_on_port(port)
-    if not pids:
-        return
-    for pid in pids:
-        log(f"Encerrando processo órfão na porta {port} (PID {pid})...", "WARN")
-        subprocess.run(
-            ["taskkill", "/PID", pid, "/T", "/F"],
-            capture_output=True,
-            text=True,
-        )
-    if not _wait_for_port_free(port):
-        warn(f"Porta {port} ainda ocupada após tentativas de encerramento.")
+    for attempt in range(1, max_retries + 1):
+        pids = _get_pids_on_port(port)
+        if not pids:
+            return
+        for pid in pids:
+            log(f"Encerrando processo órfão na porta {port} (PID {pid})...", "WARN")
+            subprocess.run(
+                ["taskkill", "/PID", pid, "/T", "/F"],
+                capture_output=True,
+                text=True,
+            )
+        if _wait_for_port_free(port, max_wait_sec=3.0):
+            return
+        warn(f"Tentativa {attempt}/{max_retries}: porta {port} ainda ocupada.")
+    warn(f"Porta {port} ainda ocupada após {max_retries} tentativas de encerramento.")
 
 
 # ── 6. Inicialização dos processos ───────────────────────────────────────────
 
 
-def start_vite() -> subprocess.Popen:
+def _try_start_vite(max_retries: int = 3, retry_delay_sec: float = 3.0) -> subprocess.Popen | None:
+    """Tenta iniciar o Vite dev server com retry automático se a porta estiver ocupada."""
+    import time as _time
+
+    for attempt in range(1, max_retries + 1):
+        log(f"Iniciando Vite dev server (porta 5173, hot reload) — tentativa {attempt}/{max_retries}...")
+        env = os.environ.copy()
+        proc = subprocess.Popen(
+            [NPM_CMD, "run", "dev"],
+            cwd=str(FRONTEND_DIR),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        _time.sleep(3)
+        if proc.poll() is None:
+            processes.append(proc)
+            return proc
+        # Processo morreu, provavelmente porta em uso
+        log(f"Vite encerrou na tentativa {attempt}. Aguardando antes de retry...", "WARN")
+        _time.sleep(retry_delay_sec)
+        kill_process_on_port(5173)
+    return None
+
+
+def start_vite() -> subprocess.Popen | None:
     """Inicia o Vite dev server separado (necessário antes do Tauri)."""
-    log("Iniciando Vite dev server (porta 5173, hot reload)...")
-    env = os.environ.copy()
-    proc = subprocess.Popen(
-        [NPM_CMD, "run", "dev"],
-        cwd=str(FRONTEND_DIR),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-    processes.append(proc)
+    proc = _try_start_vite()
+    if proc is None:
+        error("Não foi possível iniciar o Vite após múltiplas tentativas.")
     return proc
 
 
@@ -410,7 +430,7 @@ def main() -> None:
     # 6. Mata processos órfãos nas portas
     kill_process_on_port(5173)
     kill_process_on_port(7860)
-    time.sleep(1)
+    time.sleep(2)
 
     # Verifica se as portas estão realmente livres antes de prosseguir
     remaining_5173 = _get_pids_on_port(5173)
@@ -419,11 +439,13 @@ def main() -> None:
         warn(f"Portas ainda ocupadas: 5173={remaining_5173}, 7860={remaining_7860}")
         warn("Tente encerrar manualmente os processos e reiniciar o executor.")
 
-    # 7. Inicia Vite dev server (porta 5173)
+    # 8. Inicia Vite dev server (porta 5173)
     vite_proc = start_vite()
-    time.sleep(5)  # aguarda o Vite subir
+    if vite_proc is None:
+        error("Falha ao iniciar Vite. Abortando.")
+        sys.exit(1)
 
-    # 8. Inicia Tauri (consome Vite na 5173 + sobe backend Python)
+    # 9. Inicia Tauri (consome Vite na 5173 + sobe backend Python)
     tauri_proc = start_tauri()
 
     print("=" * 60)
