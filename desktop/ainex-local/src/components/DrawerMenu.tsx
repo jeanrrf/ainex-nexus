@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { Home, MessageCircle, Brain, Settings, Info, X } from 'lucide-react';
+import { Home, MessageCircle, Brain, Settings, Info, X, ShieldCheck, Layers, SlidersHorizontal } from 'lucide-react';
 
-export type NavTab = 'home' | 'chat' | 'memory' | 'settings' | 'about';
+export type NavTab = 'home' | 'chat' | 'memory' | 'approvals' | 'capabilities' | 'permissions' | 'settings' | 'about';
 
 interface DrawerMenuProps {
   open: boolean;
@@ -14,6 +14,9 @@ const menuItems: { id: NavTab; label: string; Icon: typeof Home }[] = [
   { id: 'home', label: 'Início', Icon: Home },
   { id: 'chat', label: 'Conversa', Icon: MessageCircle },
   { id: 'memory', label: 'Memória', Icon: Brain },
+  { id: 'approvals', label: 'Aprovações', Icon: ShieldCheck },
+  { id: 'capabilities', label: 'Capacidades', Icon: Layers },
+  { id: 'permissions', label: 'Permissões', Icon: SlidersHorizontal },
   { id: 'settings', label: 'Configurações', Icon: Settings },
   { id: 'about', label: 'Sobre', Icon: Info },
 ];

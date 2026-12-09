@@ -13,6 +13,10 @@ import {
   X,
   Activity,
   Database,
+  ShieldCheck,
+  Layers,
+  SlidersHorizontal,
+  Plus,
 } from 'lucide-react';
 import NeuralOrb from './components/NeuralOrb';
 import DrawerMenu, { type NavTab } from './components/DrawerMenu';
@@ -20,6 +24,9 @@ import {
   memoryApi,
   chatApi,
   healthApi,
+  approvalsApi,
+  capabilitiesApi,
+  permissionsApi,
   type MemoryRecord,
   type MemoryStats,
   type HealthStatus,
@@ -99,6 +106,61 @@ export default function App() {
   const [latency, setLatency] = useState<LatencyMetrics>(() => loadStoredValue(STORAGE_LATENCY_KEY, {}));
   const [latencyUpdatedAt, setLatencyUpdatedAt] = useState<number | null>(null);
 
+  // Agentic state
+  const [pendingApprovals, setPendingApprovals] = useState<Array<{
+    id: string;
+    execution_id: string;
+    requester: string;
+    capability_id: string;
+    resource: string;
+    operation: string;
+    scope: string;
+    parameters: Record<string, unknown>;
+    created_at: string;
+    expires_at: string;
+  }>>([]);
+  const [capabilities, setCapabilities] = useState<Array<{
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    resources: string[];
+    operations: string[];
+    risk: string;
+    requires_approval: boolean;
+    timeout_seconds: number;
+    enabled: boolean;
+  }>>([]);
+  const [permissions, setPermissions] = useState<Array<{
+    id: string;
+    subject: string;
+    capability_id: string;
+    resource: string;
+    operation: string;
+    scope: string;
+    level: string;
+    enabled: boolean;
+    expires_at: string | null;
+    created_at: string;
+    revoked_at: string | null;
+  }>>([]);
+  const [grantDialog, setGrantDialog] = useState(false);
+  const [newGrant, setNewGrant] = useState<{
+    subject: string;
+    capability_id: string;
+    resource: string;
+    operation: string;
+    scope: string;
+    level: 'read' | 'reversible' | 'sensitive' | 'destructive';
+  }>({
+    subject: 'ainex.local',
+    capability_id: '',
+    resource: '',
+    operation: '',
+    scope: '*',
+    level: 'read',
+  });
+
   // Memory state
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [memStats, setMemStats] = useState<MemoryStats | null>(null);
@@ -146,6 +208,70 @@ export default function App() {
     }
   }, [filterCategory, filterState]);
 
+  const loadPendingApprovals = useCallback(async () => {
+    try {
+      const list = await approvalsApi.listPending();
+      setPendingApprovals(list);
+    } catch {
+      // Ignore se backend não estiver pronto
+    }
+  }, []);
+
+  const loadCapabilities = useCallback(async () => {
+    try {
+      const list = await capabilitiesApi.list();
+      setCapabilities(list);
+    } catch {
+      // Ignore se backend não estiver pronto
+    }
+  }, []);
+
+  const loadPermissions = useCallback(async () => {
+    try {
+      const list = await permissionsApi.list();
+      setPermissions(list);
+    } catch {
+      // Ignore se backend não estiver pronto
+    }
+  }, []);
+
+  const handleApprove = useCallback(async (approvalId: string) => {
+    try {
+      await approvalsApi.decide(approvalId, { approved: true, decided_by: 'ainex.local' });
+      await loadPendingApprovals();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao aprovar');
+    }
+  }, [loadPendingApprovals]);
+
+  const handleReject = useCallback(async (approvalId: string) => {
+    try {
+      await approvalsApi.decide(approvalId, { approved: false, decided_by: 'ainex.local' });
+      await loadPendingApprovals();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao rejeitar');
+    }
+  }, [loadPendingApprovals]);
+
+  const handleGrantPermission = useCallback(async () => {
+    try {
+      await permissionsApi.grant(newGrant);
+      setGrantDialog(false);
+      await loadPermissions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao conceder permissão');
+    }
+  }, [newGrant, loadPermissions]);
+
+  const handleRevokePermission = useCallback(async (grantId: string) => {
+    try {
+      await permissionsApi.revoke({ grant_id: grantId });
+      await loadPermissions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao revogar permissão');
+    }
+  }, [loadPermissions]);
+
   const startBackend = useCallback(async () => {
     if (backendStartingRef.current) return;
     backendStartingRef.current = true;
@@ -158,6 +284,9 @@ export default function App() {
         throw new Error(result.detail ?? 'O backend não confirmou inicialização.');
       }
       await loadMemories();
+      await loadPendingApprovals();
+      await loadCapabilities();
+      await loadPermissions();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erro ao iniciar backend';
       setError(message);
@@ -167,7 +296,7 @@ export default function App() {
       backendStartingRef.current = false;
       setBackendStarting(false);
     }
-  }, [checkHealth, loadMemories]);
+  }, [checkHealth, loadMemories, loadPendingApprovals, loadCapabilities, loadPermissions]);
 
   const stopBackend = useCallback(async () => {
     try {
@@ -907,6 +1036,241 @@ export default function App() {
                 </div>
               </div>
 
+            </div>
+          )}
+
+          {/* TAB: APROVAÇÕES */}
+          {activeTab === 'approvals' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg bg-slate-900 border border-slate-800">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-sm font-medium text-slate-200 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-blue-400" /> Solicitações Pendentes
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    {pendingApprovals.length} pendente(s)
+                  </span>
+                </div>
+                {pendingApprovals.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic text-center py-4">
+                    Nenhuma solicitação de aprovação pendente.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {pendingApprovals.map((a) => (
+                      <li key={a.id} className="p-3 rounded-lg bg-slate-800 border border-slate-700">
+                        <div className="flex justify-between items-start mb-2">
+                          <div>
+                            <div className="text-xs font-medium text-blue-300">
+                              {a.capability_id}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              {a.operation} em {a.resource} ({a.scope})
+                            </div>
+                          </div>
+                          <span className="text-[10px] text-amber-400 font-mono">
+                            {a.id.slice(0, 8)}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-300 mb-2">
+                          Parâmetros:{' '}
+                          {JSON.stringify(a.parameters).slice(0, 200)}{JSON.stringify(a.parameters).length > 200 ? '…' : ''}
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleApprove(a.id)}
+                            className="flex-1 py-1.5 rounded bg-emerald-600/20 border border-emerald-500/30 text-xs text-emerald-300 hover:bg-emerald-600/40 hover:border-emerald-500 hover:text-emerald-200 transition"
+                          >
+                            Aprovar
+                          </button>
+                          <button
+                            onClick={() => handleReject(a.id)}
+                            className="flex-1 py-1.5 rounded bg-red-600/20 border border-red-500/30 text-xs text-red-300 hover:bg-red-600/40 hover:border-red-500 hover:text-red-200 transition"
+                          >
+                            Rejeitar
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: CAPACIDADES */}
+          {activeTab === 'capabilities' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg bg-slate-900 border border-slate-800">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-sm font-medium text-slate-200 flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-blue-400" /> Capacidades Registradas
+                  </span>
+                  <span className="text-xs text-slate-400">{capabilities.length} capability(ies)</span>
+                </div>
+                <ul className="space-y-2">
+                  {capabilities.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic text-center py-4">
+                      Nenhuma capacidade registrada.
+                    </p>
+                  ) : (
+                    capabilities.map((c) => (
+                      <li key={c.id} className="p-3 rounded-lg bg-slate-800 border border-slate-700">
+                        <div className="flex justify-between items-start mb-1">
+                          <div className="text-xs font-medium text-blue-300">{c.id}</div>
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded uppercase ${c.risk === 'destructive' ? 'text-red-400 bg-red-900/20' : c.risk === 'sensitive' ? 'text-amber-400 bg-amber-900/20' : c.risk === 'reversible' ? 'text-blue-400 bg-blue-900/20' : 'text-emerald-400 bg-emerald-900/20'}`}
+                          >
+                            {c.risk}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-400">{c.description}</div>
+                        <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
+                          <span>Recurso: {c.resources.join(', ')}</span>
+                          <span>Operação: {c.operations.join(', ')}</span>
+                          <span>
+                            {c.requires_approval ? 'Aprovação: sim' : 'Aprovação: não'}
+                          </span>
+                          <span>
+                            {c.enabled ? 'Ativa' : 'Inativa'}
+                          </span>
+                        </div>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: PERMISSÕES */}
+          {activeTab === 'permissions' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-slate-200 flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-4 h-4 text-blue-400" /> Permissões Ativas
+                  </span>
+                  <button
+                    onClick={() => setGrantDialog(true)}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 transition"
+                  >
+                    <Plus className="w-3 h-3" /> Conceder
+                  </button>
+                </div>
+                <ul className="space-y-1">
+                  {permissions.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic text-center py-3">
+                      Nenhuma permissão concedida.
+                    </p>
+                  ) : (
+                    permissions.map((p) => (
+                      <li key={p.id} className="p-2.5 rounded bg-slate-800 border border-slate-700 flex justify-between items-center">
+                        <div className="text-xs text-slate-200">
+                          <div className="font-medium">{p.capability_id}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {p.subject} → {p.resource}:{p.operation} ({p.scope})
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded uppercase ${p.level === 'destructive' ? 'text-red-400 bg-red-900/20' : p.level === 'sensitive' ? 'text-amber-400 bg-amber-900/20' : p.level === 'reversible' ? 'text-blue-400 bg-blue-900/20' : 'text-emerald-400 bg-emerald-900/20'}`}
+                          >
+                            {p.level}
+                          </span>
+                          <button
+                            onClick={() => handleRevokePermission(p.id)}
+                            className="p-1 text-red-400 hover:text-red-300"
+                            title="Revogar"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
+
+              {/* Grant dialog */}
+              {grantDialog && (
+                <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center">
+                  <div className="bg-slate-950 border border-white/10 rounded-lg p-4 w-64 shadow-2xl">
+                    <h3 className="text-sm font-medium text-white mb-3">Conceder Permissão</h3>
+                    <div className="space-y-2">
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-1">Sujeito</label>
+                        <input
+                          value={newGrant.subject}
+                          onChange={(e) => setNewGrant({ ...newGrant, subject: e.target.value })}
+                          className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-1">Capability ID</label>
+                        <input
+                          value={newGrant.capability_id}
+                          onChange={(e) => setNewGrant({ ...newGrant, capability_id: e.target.value })}
+                          className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-1">Recurso</label>
+                          <input
+                            value={newGrant.resource}
+                            onChange={(e) => setNewGrant({ ...newGrant, resource: e.target.value })}
+                            className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-1">Operação</label>
+                          <input
+                            value={newGrant.operation}
+                            onChange={(e) => setNewGrant({ ...newGrant, operation: e.target.value })}
+                            className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-1">Escopo</label>
+                        <input
+                          value={newGrant.scope}
+                          onChange={(e) => setNewGrant({ ...newGrant, scope: e.target.value })}
+                          className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-1">Nível</label>
+                        <select
+                          value={newGrant.level}
+                          onChange={(e) => setNewGrant({ ...newGrant, level: e.target.value as 'read' | 'reversible' | 'sensitive' | 'destructive' })}
+                          className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                        >
+                          <option value="read">Leitura (READ)</option>
+                          <option value="reversible">Reversível (REVERSIBLE)</option>
+                          <option value="sensitive">Sensível (SENSITIVE)</option>
+                          <option value="destructive">Destrutivo (DESTRUCTIVE)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        onClick={() => setGrantDialog(false)}
+                        className="flex-1 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        onClick={handleGrantPermission}
+                        className="flex-1 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-[10px] text-white font-medium"
+                      >
+                        Conceder
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
