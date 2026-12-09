@@ -133,7 +133,8 @@ _handler = logging.StreamHandler(sys.stdout)
 _handler.setFormatter(_JsonFormatter())
 
 _SECRET_PATTERNS = [
-    ("NVIDIA_API_KEY", "NVIDIA_API_KEY"),    ("Authorization", "Authorization"),
+    ("NVIDIA_API_KEY", "NVIDIA_API_KEY"),
+    ("Authorization", "Authorization"),
     ("Bearer ", "Bearer "),
     ("sk-", "sk-"),
 ]
