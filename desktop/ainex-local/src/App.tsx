@@ -16,7 +16,7 @@ import {
   Volume2,
   PhoneOff,
 } from 'lucide-react';
-import NeuralOrb, { ORB_VISUALS, type OrbVisual } from './components/NeuralOrb';
+import NeuralOrb from './components/NeuralOrb';
 import DrawerMenu, { type NavTab } from './components/DrawerMenu';
 import {
   memoryApi,
@@ -52,7 +52,6 @@ function stopTtsAudioMonitor(monitor: TtsAudioMonitor | null) {
 
 const STORAGE_INPUT_KEY = 'ainex_audio_input';
 const STORAGE_OUTPUT_KEY = 'ainex_audio_output';
-const STORAGE_ORB_VISUAL_KEY = 'ainex_orb_visual';
 const STORAGE_CHAT_MESSAGES_KEY = 'ainex_chat_messages';
 const STORAGE_LATENCY_KEY = 'ainex_voice_latency';
 
@@ -82,10 +81,6 @@ export default function App() {
   const [backendStarted, setBackendStarted] = useState(false);
   const [backendStarting, setBackendStarting] = useState(false);
   const [orbState, setOrbState] = useState<OrbState>('idle');
-  const [orbVisual, setOrbVisual] = useState<OrbVisual>(() => {
-    const saved = localStorage.getItem(STORAGE_ORB_VISUAL_KEY);
-    return ORB_VISUALS.some((item) => item.id === saved) ? (saved as OrbVisual) : 'flow';
-  });
   const [audioLevels, setAudioLevels] = useState<AudioLevels>({ input: 0, output: 0 });
   const [voiceSessionActive, setVoiceSessionActive] = useState(false);
   const [microphoneMuted, setMicrophoneMuted] = useState(false);
@@ -514,17 +509,12 @@ export default function App() {
   };
 
   const isOnline = health?.status === 'ok';
-  const selectOrbVisual = (visual: OrbVisual) => {
-    setOrbVisual(visual);
-    localStorage.setItem(STORAGE_ORB_VISUAL_KEY, visual);
-  };
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0a0a0a] text-slate-100 select-none">
       <NeuralOrb
         state={orbState}
         audioLevel={Math.max(audioLevels.input, audioLevels.output)}
-        visual={orbVisual}
       />
 
       <DrawerMenu
@@ -907,40 +897,6 @@ export default function App() {
           {/* TAB: CONFIGURAÇÕES */}
           {activeTab === 'settings' && (
             <div className="space-y-4">
-              <section className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-3">
-                <div>
-                  <h3 className="text-sm font-medium text-slate-100">Visual da orb</h3>
-                  <p className="mt-1 text-xs text-slate-400">Escolha uma das quatro versões inspiradas nas referências.</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {ORB_VISUALS.map((option) => {
-                    const selected = orbVisual === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => selectOrbVisual(option.id)}
-                        className={`min-h-[112px] rounded-lg border p-3 text-left transition ${
-                          selected
-                            ? 'border-cyan-400/70 bg-cyan-400/10 shadow-[0_0_18px_rgba(34,211,238,0.12)]'
-                            : 'border-slate-700 bg-slate-950/60 hover:border-slate-500 hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <img
-                          aria-hidden="true"
-                          src={option.preview}
-                          alt=""
-                          className={`mb-2 block h-10 w-10 rounded-full object-cover ${selected ? 'shadow-[0_0_18px_rgba(56,189,248,0.4)]' : ''}`}
-                        />
-                        <span className="block text-xs font-medium text-slate-100">{option.name}</span>
-                        <span className="mt-1 block text-[10px] leading-4 text-slate-400">{option.description}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
               <div className="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-slate-200">Backend Python</span>
