@@ -721,6 +721,7 @@ class WhisperSTTProcessor(FrameProcessor):
         self._language = language
         self._device = device
         self._compute_type = compute_type
+        self._user_id = str(uuid.uuid4())
         self._model: WhisperModel | None = None
         self._audio_chunks: list[bytes] = []
         self._sample_rate = 16000
@@ -802,10 +803,19 @@ class WhisperSTTProcessor(FrameProcessor):
             text = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
             if text:
                 await self.push_frame(
-                    TranscriptionFrame(text=text, finalized=True),
+                    TranscriptionFrame(
+                        text=text,
+                        user_id=self._user_id,
+                        timestamp=str(asyncio.get_event_loop().time()),
+                        finalized=True,
+                    ),
                 )
         except Exception as exc:  # noqa: BLE001 — ASR não deve quebrar o pipeline
-            logger.warning("Whisper STT falhou (%s)", type(exc).__name__)
+            logger.warning(
+                "Whisper STT falhou: %s",
+                str(exc) or type(exc).__name__,
+                exc_info=True,
+            )
 
 
 @app.get("/metrics")
