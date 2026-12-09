@@ -349,6 +349,8 @@ pub fn run() {
           let _ = child.wait();
         }
       }
+      // Explicit drop to satisfy borrow checker (state dropped after guard)
+      drop(state);
     }
   });
 }

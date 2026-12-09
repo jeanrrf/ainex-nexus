@@ -132,15 +132,17 @@ _handler = logging.StreamHandler(sys.stdout)
 _handler.setFormatter(_JsonFormatter())
 
 _SECRET_PATTERNS = [
-    ("NVIDIA_API_KEY", "NVIDIA_API_KEY"),
-    ("Authorization", "Authorization"),
-    ("Bearer ", "Bearer "),
-    ("sk-", "sk-"),
+    "NVIDIA_API_KEY",
+    "Authorization",
+    "Bearer ",
+    "sk-",
 ]
 
 
 def _sanitize_log_message(message: str) -> str:
     """Remove possíveis secrets de mensagens de log."""
+    if not isinstance(message, str):
+        message = str(message)
     sanitized = message
     for pattern in _SECRET_PATTERNS:
         sanitized = sanitized.replace(pattern, "[REDACTED]")
@@ -149,6 +151,8 @@ def _sanitize_log_message(message: str) -> str:
 
 class _SanitizingLoggerAdapter(logging.LoggerAdapter):
     def process(self, msg, kwargs):
+        if not isinstance(msg, str):
+            msg = str(msg)
         return _sanitize_log_message(msg), kwargs
 
 
