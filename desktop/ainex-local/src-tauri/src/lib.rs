@@ -309,8 +309,10 @@ async fn stop_backend(state: State<'_, BackendState>) -> Result<String, String> 
   if was_running { Ok("backend encerrado com sucesso".to_string()) } else { Ok("backend não estava em execução".to_string()) }
 }
 
+#[command]
 async fn health_check() -> Result<serde_json::Value, String> { Ok(health_status()) }
 
+#[command]
 async fn backend_request(request: BackendRequest) -> Result<BackendResponse, String> { backend_http_request(request) }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
