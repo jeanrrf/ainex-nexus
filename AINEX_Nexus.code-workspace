@@ -12,5 +12,219 @@
 		"chat.agent.sandbox.network.allowNetwork": false,
 		"chat.tools.autoExpandFailures": false,
 		"chat.tools.confirmationCarousel.enabled": false,
+		"editor.defaultFormatter": "esbenp.prettier-vscode",
+		"editor.formatOnSave": true,
+		"editor.codeActionsOnSave": {
+			"source.fixAll.eslint": "explicit",
+			"source.organizeImports": "explicit"
+		},
+		"[python]": {
+			"editor.defaultFormatter": "charliermarsh.ruff",
+			"editor.formatOnSave": true,
+			"editor.codeActionsOnSave": {
+				"source.fixAll.ruff": "explicit",
+				"source.organizeImports.ruff": "explicit"
+			}
+		},
+		"[typescript]": {
+			"editor.defaultFormatter": "esbenp.prettier-vscode",
+			"editor.formatOnSave": true
+		},
+		"[typescriptreact]": {
+			"editor.defaultFormatter": "esbenp.prettier-vscode",
+			"editor.formatOnSave": true
+		},
+		"[json]": {
+			"editor.defaultFormatter": "esbenp.prettier-vscode",
+			"editor.formatOnSave": true
+		},
+		"[toml]": {
+			"editor.defaultFormatter": "tamasfe.even-better-toml"
+		},
+		"python.defaultInterpreterPath": "${workspaceFolder}/core/ainex-core/.venv/Scripts/python.exe",
+		"python.testing.pytestEnabled": true,
+		"python.testing.pytestArgs": [
+			"tests"
+		],
+		"python.testing.unittestEnabled": false,
+		"ruff.execute": [
+			"src",
+			"tests"
+		],
+		"typescript.tsdk": "desktop/ainex-local/node_modules/typescript/lib",
+		"files.watcherExclude": {
+			"**/.git/objects/**": true,
+			"**/.git/subtree-cache/**": true,
+			"**/node_modules/**": true,
+			"**/desktop/ainex-local/src-tauri/target/**": true,
+			"**/core/ainex-core/data/**": true
+		},
+		"search.exclude": {
+			"**/node_modules": true,
+			"**/desktop/ainex-local/src-tauri/target": true,
+			"**/core/ainex-core/data": true,
+			"**/.git": true
+		}
+	},
+	"extensions": {
+		"recommendations": [
+			"ms-python.python",
+			"ms-python.vscode-pylance",
+			"charliermarsh.ruff",
+			"esbenp.prettier-vscode",
+			"dbaeumer.vscode-eslint",
+			"vue.vscode-typescript-vue-plugin",
+			"bramvansmisen.tailwind-class-sorter",
+			"tamasfe.even-better-toml",
+			"rust-analyzer.rust-analyzer",
+			"tauri.apps.tauri-vscode",
+			"ms-vscode.vscode-json",
+			"ms-vscode.makefile-tools",
+			"ms-vscode.vscode-serial-monitor"
+		],
+		"unwantedRecommendations": []
+	},
+	"tasks": {
+		"version": "2.0.0",
+		"tasks": [
+			{
+				"label": "quality: run all checks",
+				"type": "shell",
+				"command": "node",
+				"args": ["scripts/quality.mjs"],
+				"options": {
+					"cwd": "${workspaceFolder}"
+				},
+				"problemMatcher": [],
+				"group": {
+					"kind": "build",
+					"isDefault": true
+				}
+			},
+			{
+				"label": "audit: full quality gate",
+				"type": "shell",
+				"command": "node",
+				"args": ["scripts/audit.mjs"],
+				"options": {
+					"cwd": "${workspaceFolder}"
+				},
+				"problemMatcher": []
+			},
+			{
+				"label": "python: ruff check",
+				"type": "shell",
+				"command": "${workspaceFolder}/core/ainex-core/.venv/Scripts/python.exe",
+				"args": ["-m", "ruff", "check", "src", "tests"],
+				"options": {
+					"cwd": "${workspaceFolder}/core/ainex-core"
+				},
+				"problemMatcher": ["$ruff"]
+			},
+			{
+				"label": "python: ruff format check",
+				"type": "shell",
+				"command": "${workspaceFolder}/core/ainex-core/.venv/Scripts/python.exe",
+				"args": ["-m", "ruff", "format", "--check", "src", "tests"],
+				"options": {
+					"cwd": "${workspaceFolder}/core/ainex-core"
+				},
+				"problemMatcher": ["$ruff"]
+			},
+			{
+				"label": "python: pytest",
+				"type": "shell",
+				"command": "${workspaceFolder}/core/ainex-core/.venv/Scripts/python.exe",
+				"args": ["-m", "pytest", "tests", "-q"],
+				"options": {
+					"cwd": "${workspaceFolder}/core/ainex-core"
+				},
+				"problemMatcher": ["$python"]
+			},
+			{
+				"label": "python: compileall",
+				"type": "shell",
+				"command": "${workspaceFolder}/core/ainex-core/.venv/Scripts/python.exe",
+				"args": ["-m", "compileall", "-q", "src"],
+				"options": {
+					"cwd": "${workspaceFolder}/core/ainex-core"
+				},
+				"problemMatcher": []
+			},
+			{
+				"label": "frontend: npm build",
+				"type": "npm",
+				"script": "build",
+				"options": {
+					"cwd": "${workspaceFolder}/desktop/ainex-local"
+				},
+				"problemMatcher": ["$tsc"]
+			},
+			{
+				"label": "frontend: tsc type check",
+				"type": "npm",
+				"script": "tsc",
+				"options": {
+					"cwd": "${workspaceFolder}/desktop/ainex-local"
+				},
+				"problemMatcher": ["$tsc"]
+			},
+			{
+				"label": "tauri: cargo check",
+				"type": "shell",
+				"command": "cargo",
+				"args": ["check", "--locked"],
+				"options": {
+					"cwd": "${workspaceFolder}/desktop/ainex-local/src-tauri"
+				},
+				"problemMatcher": ["$cargo"]
+			},
+			{
+				"label": "tauri: dev",
+				"type": "shell",
+				"command": "npm",
+				"args": ["run", "tauri", "dev"],
+				"options": {
+					"cwd": "${workspaceFolder}/desktop/ainex-local"
+				},
+				"problemMatcher": []
+			},
+			{
+				"label": "vite: dev",
+				"type": "npm",
+				"script": "dev",
+				"options": {
+					"cwd": "${workspaceFolder}/desktop/ainex-local"
+				},
+				"problemMatcher": []
+			}
+		]
+	},
+	"launch": {
+		"version": "0.2.0",
+		"configurations": [
+			{
+				"name": "Python: FastAPI Backend",
+				"type": "debugpy",
+				"request": "launch",
+				"program": "${workspaceFolder}/core/ainex-core/src/ainex_core/bot.py",
+				"args": ["--server"],
+				"console": "integratedTerminal",
+				"env": {
+					"PYTHONPATH": "${workspaceFolder}/core/ainex-core/src",
+					"AINEX_DEV": "1"
+				},
+				"cwd": "${workspaceFolder}/core/ainex-core"
+			},
+			{
+				"name": "Python: Pytest",
+				"type": "debugpy",
+				"request": "launch",
+				"program": "${workspaceFolder}/core/ainex-core/.venv/Scripts/python.exe",
+				"args": ["-m", "pytest", "tests", "-q"],
+				"console": "integratedTerminal",
+				"cwd": "${workspaceFolder}/core/ainex-core"
+			}
+		]
 	}
 }
