@@ -37,7 +37,7 @@ cd desktop/ainex-local
 npm run tauri dev
 ```
 
-Para depuração isolada, `start_backend.py` exige um `AINEX_SESSION_TOKEN` definido no processo e não compartilha a sessão criada pelo desktop; para uso integrado, mantenha o backend sob o ciclo de vida do Tauri.
+O backend é local e não exige tokens de sessão ou códigos de liberação. O desktop gerencia seu ciclo de vida; para depuração isolada, `start_backend.py` também pode ser iniciado diretamente. O serviço permanece vinculado a `127.0.0.1`.
 
 ## Qualidade
 
